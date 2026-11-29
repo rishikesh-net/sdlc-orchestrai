@@ -35,7 +35,7 @@ Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target an
 **Option B — copy the pack files manually.**
 
 1. **Copy the pack files** into the **root of your repository** (skip `scripts/tests/` and `docs/`):
-   `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `.sdlc/config.yaml`, `.sdlc/schema/`, and `.github/workflows/security.yml`.
+   `LICENSE`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `.sdlc/config.yaml`, `.sdlc/schema/`, and `.github/workflows/security.yml`.
    *(If `.gitignore` or `.github/` already exist, merge instead of overwriting.)*
 
 2. **Choose your tracker in `.sdlc/config.yaml`:**

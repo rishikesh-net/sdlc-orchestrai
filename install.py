@@ -41,6 +41,7 @@ GITHUB_BRANCH_TARBALL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/ma
 # Pack files/dirs to copy from source root -> target root.
 # (source_rel, target_rel, is_dir)
 PACK_ITEMS = [
+    ("LICENSE",                               "LICENSE",                                 False),
     ("AGENTS.md",                             "AGENTS.md",                               False),
     ("CLAUDE.md",                             "CLAUDE.md",                               False),
     (".github/copilot-instructions.md",       ".github/copilot-instructions.md",         False),

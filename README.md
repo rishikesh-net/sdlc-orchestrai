@@ -55,7 +55,7 @@ Traceability runs end to end: `REQ-012` -> design section -> `E1-S3` -> ticket `
 
 ## 2-Minute Quick Start
 
-1. **Copy the pack into your repository** (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `.sdlc/config.yaml`, `.sdlc/schema/`, and `.github/workflows/security.yml`).
+1. **Copy the pack into your repository** (`LICENSE`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `.sdlc/config.yaml`, `.sdlc/schema/`, and `.github/workflows/security.yml`).
 2. **Check your environment and sync skills to your client:**
    ```bash
    python scripts/sdlc.py check-env
@@ -114,3 +114,9 @@ Edit only `skills/` and `AGENTS.md`. Running `python scripts/sdlc.py sync-skills
 | [skills/sdlc-security-review/references/sarif.md](skills/sdlc-security-review/references/sarif.md) | Security scanner fallbacks (`python scripts/sdlc.py scan`) and SARIF 2.1.0 output |
 | [skills/sdlc-session-handoff/references/state-protocol.md](skills/sdlc-session-handoff/references/state-protocol.md) | Opt-in `resume` / `checkpoint` protocol when switching AI clients mid-feature |
 | [AGENTS.md](AGENTS.md) | Shared stack conventions, safety rules, and approval gates for all agents |
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
