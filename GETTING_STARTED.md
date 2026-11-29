@@ -23,10 +23,10 @@ Optional security/stack tools: `gitleaks`, `semgrep`, `trivy`, `osv-scanner`, `z
 
 ```bash
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/main/install.py | python3 - --tracker local
+curl -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python3 - --tracker local
 
 # Windows (PowerShell)
-Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/main/install.py | python - --tracker local
+Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python - --tracker local
 ```
 
 This copies the pack and writes `.sdlc/config.yaml` for you — skip steps 1–2 below and continue at step 3.
@@ -35,7 +35,7 @@ Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target an
 **Option B — copy the pack files manually.**
 
 1. **Copy the pack files** into the **root of your repository** (skip `scripts/tests/` and `docs/`):
-   `LICENSE`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `.sdlc/config.yaml`, `.sdlc/schema/`, and `.github/workflows/security.yml`.
+   `LICENSE`, `VERSION`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `.sdlc/config.yaml`, `.sdlc/schema/`, and `.github/workflows/security.yml`.
    *(If `.gitignore` or `.github/` already exist, merge instead of overwriting.)*
 
 2. **Choose your tracker in `.sdlc/config.yaml`:**

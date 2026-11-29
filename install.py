@@ -4,19 +4,19 @@ SDLCOrchestrAI bootstrap installer.
 
 Usage - remote (curl, piped into Python):
     # macOS / Linux
-    curl -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/main/install.py | python3 -
+    curl -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python3 -
 
     # Windows (PowerShell or cmd)
-    curl.exe -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/main/install.py | python -
+    curl.exe -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python -
     # PowerShell-native alternative:
-    Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/main/install.py | python -
+    Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python -
 
 Usage - local (after cloning):
     python install.py [--target <dir>] [--tracker local|github] [--dry-run] [--force]
 
 What it does:
     1. Detects whether it is running from a local clone or piped via stdin.
-    2. Remote: downloads the main-branch tarball and extracts the pack files.
+    2. Remote: downloads the release-branch tarball and extracts the pack files.
     3. Local:  copies pack files from the repo into --target (default: current working directory).
     4. Prints a post-install checklist.
 """
@@ -36,12 +36,13 @@ from typing import Optional
 # ---------------------------------------------------------------------------
 
 GITHUB_REPO = "rishikesh-net/sdlc-orchestrai"
-GITHUB_BRANCH_TARBALL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/main.tar.gz"
+GITHUB_RELEASE_TARBALL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/release.tar.gz"
 
 # Pack files/dirs to copy from source root -> target root.
 # (source_rel, target_rel, is_dir)
 PACK_ITEMS = [
     ("LICENSE",                               "LICENSE",                                 False),
+    ("VERSION",                               "VERSION",                                 False),
     ("AGENTS.md",                             "AGENTS.md",                               False),
     ("CLAUDE.md",                             "CLAUDE.md",                               False),
     (".github/copilot-instructions.md",       ".github/copilot-instructions.md",         False),
@@ -146,9 +147,14 @@ def _post_install_checklist(target: Path) -> None:
     scripts_prefix = "python scripts/sdlc.py"
     if sys.platform == "win32":
         scripts_prefix = "python scripts\\sdlc.py"
+    version = "unknown"
+    try:
+        version = (target / "VERSION").read_text(encoding="utf-8").strip() or "unknown"
+    except Exception:
+        pass
     print()
     print("=" * 60)
-    print("  SDLCOrchestrAI installed successfully!")
+    print(f"  SDLCOrchestrAI {version} installed successfully!")
     print("=" * 60)
     print()
     print("Next steps:")
@@ -159,7 +165,7 @@ def _post_install_checklist(target: Path) -> None:
     print("Then open your AI client in this repository and ask:")
     print('  "Which sdlc- skills do you have available?"')
     print()
-    print("Full walkthrough: https://github.com/rishikesh-net/sdlc-orchestrai/blob/main/GETTING_STARTED.md")
+    print("Full walkthrough: https://github.com/rishikesh-net/sdlc-orchestrai/blob/release/GETTING_STARTED.md")
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +245,7 @@ def _install_remote(target: Path, tracker: str, force: bool, dry_run: bool) -> i
 
     with tempfile.TemporaryDirectory() as tmp:
         tarball = Path(tmp) / "sdlc-orchestrai.tar.gz"
-        _download_tarball(GITHUB_BRANCH_TARBALL, tarball)
+        _download_tarball(GITHUB_RELEASE_TARBALL, tarball)
 
         extract_dir = Path(tmp) / "extracted"
         with tarfile.open(tarball, "r:gz") as tf:

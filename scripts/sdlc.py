@@ -3,6 +3,7 @@
 sdlc - Universal cross-platform CLI runner and validator for SDLCOrchestrAI.
 
 Provides:
+  python scripts/sdlc.py --version
   python scripts/sdlc.py check-env [--json] [--strict] (aliases: check, doctor, preflight, soundcheck)
   python scripts/sdlc.py verify [--gate GATE] [--feature FEATURE] [--json]
   python scripts/sdlc.py resume [--client CLIENT]
@@ -51,6 +52,15 @@ MEMORY_DIR = SDLC_DIR / "memory"
 SCHEMA_DIR = SDLC_DIR / "schema"
 CONFIG_FILE = SDLC_DIR / "config.yaml"
 CODEBASE_MAP = MEMORY_DIR / "codebase-map.md"
+VERSION_FILE = ROOT / "VERSION"
+
+
+def load_version() -> str:
+    """Return the SDLCOrchestrAI pack version from the VERSION file."""
+    try:
+        return VERSION_FILE.read_text(encoding="utf-8").strip() or "unknown"
+    except Exception:
+        return "unknown"
 
 
 def cli_prefix() -> str:
@@ -144,6 +154,9 @@ def check_env(json_output: bool = False, strict: bool = False) -> int:
             "message": message,
             "details": details or {},
         })
+
+    # 0. Pack version
+    record("version", "ok", f"SDLCOrchestrAI {load_version()}", {"version": load_version()})
 
     # 1. Git Repository
     code, out, _ = run_cmd(["git", "rev-parse", "--is-inside-work-tree"])
@@ -1322,6 +1335,7 @@ def main():
         prog="sdlc",
         description="SDLCOrchestrAI universal runner, environment diagnostic, and gate verifier",
     )
+    parser.add_argument("--version", action="store_true", help="Print SDLCOrchestrAI version and exit")
     subparsers = parser.add_subparsers(dest="subcommand", help="Command to run")
 
     # check-env (with aliases check, doctor, preflight, soundcheck)
@@ -1430,6 +1444,10 @@ def main():
     subparsers.add_parser("validate", help="Validate state.json against schema constraints")
 
     args = parser.parse_args()
+
+    if args.version:
+        print(f"SDLCOrchestrAI {load_version()}")
+        sys.exit(0)
 
     if not args.subcommand:
         parser.print_help()
