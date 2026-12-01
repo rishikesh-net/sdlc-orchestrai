@@ -19,18 +19,23 @@ if (-not $python -and (Get-Command python3 -ErrorAction SilentlyContinue)) {
     } catch {}
 }
 
+if (-not $python -and (Get-Command py -ErrorAction SilentlyContinue)) {
+    try {
+        & py -3 -c "import sys" 2>$null
+        if ($LASTEXITCODE -eq 0) { $python = "py"; $pyPrefix = @("-3") }
+    } catch {}
+}
+
 if (-not $python -and (Test-Path "$env:LOCALAPPDATA\Python\bin\python.exe")) {
     $python = "$env:LOCALAPPDATA\Python\bin\python.exe"
 }
 
 if (-not $python) {
-    $candidates = @(
-        "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe",
-        "$env:ProgramFiles\Python312\python.exe",
-        "$env:ProgramFiles\Python311\python.exe"
-    )
+    $candidates = @()
+    foreach ($ver in @("315", "314", "313", "312", "311", "310", "39")) {
+        $candidates += "$env:LOCALAPPDATA\Programs\Python\Python$ver\python.exe"
+        $candidates += "$env:ProgramFiles\Python$ver\python.exe"
+    }
     foreach ($cand in $candidates) {
         if (Test-Path $cand) {
             $python = $cand
@@ -45,5 +50,9 @@ if (-not $python) {
 }
 
 $scriptPath = Join-Path $PSScriptRoot "sdlc.py"
-& $python $scriptPath @ScriptArgs
+if ($pyPrefix) {
+    & $python @pyPrefix $scriptPath @ScriptArgs
+} else {
+    & $python $scriptPath @ScriptArgs
+}
 exit $LASTEXITCODE

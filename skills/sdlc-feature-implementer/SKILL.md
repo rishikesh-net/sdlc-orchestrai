@@ -21,7 +21,7 @@ If any gate is missing, run the prerequisite skill first (`sdlc-requirements-ana
 
 ### Step 1: Story Intake & Context Isolation
 1. Load the target story:
-   `sdlc story show <story-id> [--feature <feature>]`
+   `python scripts/sdlc.py story show <story-id> [--feature <feature>]`
    Or find the story entry in `docs/backlog/<feature>-backlog.json`.
 2. Inspect:
    - **Acceptance Criteria**: Each Given/When/Then statement.
@@ -33,7 +33,7 @@ If any gate is missing, run the prerequisite skill first (`sdlc-requirements-ana
 1. Verify working tree is clean:
    `git status --porcelain`
 2. Start the story branch:
-   `sdlc story start <story-id> [--feature <feature>]`
+   `python scripts/sdlc.py story start <story-id> [--feature <feature>]`
    This automatically:
    - Creates and switches to branch `feat/<issue-or-story-id>-<slug>`.
    - Checkpoints shared state in `.sdlc/state.json` (phase: `implementation`, active branch recorded).

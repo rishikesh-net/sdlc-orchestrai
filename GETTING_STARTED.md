@@ -13,7 +13,7 @@ Go from a fresh repository to your first feature flowing through requirements, s
 | **An AI client** | Claude Code, Copilot, Cursor, OpenCode, or Antigravity | — |
 | **GitHub CLI (`gh`)** | *Optional* — only needed when pushing to GitHub Issues/PRs | `gh --version` |
 
-Optional security/stack tools: `gitleaks`, `semgrep`, `trivy`, `osv-scanner`, `zizmor`, `dotnet`, `npm` (missing tools are reported clearly by `check-env` and never block setup; each scanner can be toggled in `.sdlc/config.yaml`).
+Optional security/stack tools: `gitleaks`, `semgrep`, `trivy`, `osv-scanner`, `zizmor`, `dotnet`, `npm` (missing tools are reported clearly by `check-env` and never block setup; `dotnet`/`node` only warn when `.NET`/Node project files are present, and each scanner can be toggled in `.sdlc/config.yaml`).
 
 ---
 
@@ -25,18 +25,18 @@ Optional security/stack tools: `gitleaks`, `semgrep`, `trivy`, `osv-scanner`, `z
 # macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python3 - --tracker local
 
-# Windows (PowerShell)
-Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python - --tracker local
+# Windows (PowerShell — use `py -3` if `python` hits the Microsoft Store alias)
+Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | py -3 - --tracker local
 ```
 
-This copies the pack and writes `.sdlc/config.yaml` for you — skip steps 1–2 below and continue at step 3.
-Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target another folder, and `--force` to overwrite existing files. If a run reports "Nothing copied", the pack is already present in your target folder.
+This copies the pack, writes `.sdlc/config.yaml`, and updates `.gitignore` — skip steps 1–2 below and continue at step 3.
+Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target another folder, `--ref <tag|sha>` to pin a release version, and `--force` to overwrite existing files. If a run reports "Nothing copied", the pack is already present in your target folder.
 
 **Option B — copy the pack files manually.**
 
 1. **Copy the pack files** into the **root of your repository** (skip `scripts/tests/` and `docs/`):
-   `LICENSE`, `VERSION`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `.sdlc/config.yaml`, `.sdlc/schema/`, and `.github/workflows/security.yml`.
-   *(If `.gitignore` or `.github/` already exist, merge instead of overwriting.)*
+   `LICENSE`, `VERSION`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `install.py`, `.sdlc/config.yaml`, `.sdlc/schema/`, `.github/workflows/security.yml`, and `.github/workflows/sync-check.yml`.
+   *(If `.gitignore` or `.github/` already exist, merge instead of overwriting — add `.agent/`, `.claude/`, `.cursor/`, `.github/skills/`, `.opencode/`, and `.sdlc/reports/*` with `!.sdlc/reports/.gitkeep` to `.gitignore`.)*
 
 2. **Choose your tracker in `.sdlc/config.yaml`:**
    - **Fastest 2-minute trial (zero auth):**
@@ -69,9 +69,9 @@ Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target an
 3. **Run the environment check and sync skills to your client:**
    ```bash
    python scripts/sdlc.py check-env
-   python scripts/sdlc.py sync-skills
+   python scripts/sdlc.py sync-skills          # or --client claude|copilot|cursor|opencode|antigravity
    ```
-   *(Shortcuts: `scripts/sdlc.cmd` on Windows, `./scripts/sdlc` on macOS/Linux. There is no global `sdlc` command — always run it from the repo root via the script or a shortcut, e.g. `python scripts/sdlc.py init`.)*
+   *(Shortcuts: `scripts/sdlc.cmd` or `scripts/sdlc.ps1` on Windows, `./scripts/sdlc` on macOS/Linux. There is no global `sdlc` command — always run it from the repo root via the script or a shortcut, e.g. `python scripts/sdlc.py init`.)*
 
 4. **Verify your AI client sees the skills** by opening the repo and asking:
    > *"Which sdlc- skills do you have available?"*
@@ -96,9 +96,10 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 - **Prompt:**
   > *Design this feature from `docs/requirements/<feature>.md`.*
 - **Output:** `docs/design/<feature>.md`, ADRs in `docs/adr/`, and `docs/security/<feature>-threats.md`.
-- **Check (verifies every `REQ-ID` is covered in the design):**
+- **Check (verifies every `REQ-ID` is covered in the design and checks the threat model):**
   ```bash
   python scripts/sdlc.py verify --gate design --feature <feature>
+  python scripts/sdlc.py verify --gate threat-model --feature <feature>
   ```
 
 ### Step 3: Backlog Breakdown
@@ -140,6 +141,10 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 - **Prompt:**
   > *Security review my branch against main.*
 - **Output:** `docs/security/<name>-review.md` with OWASP/stack findings and merge verdict.
+- **Check:**
+  ```bash
+  python scripts/sdlc.py verify --gate security-review --feature <feature>
+  ```
 
 ---
 
@@ -148,8 +153,8 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 | I want to... | Run or ask |
 |---|---|
 | Check environment & config | `python scripts/sdlc.py check-env` |
-| Sync edited skills to clients | `python scripts/sdlc.py sync-skills` |
-| Verify gate & `REQ-ID` coverage | `python scripts/sdlc.py verify --gate <gate> --feature <slug>` |
+| Sync edited skills to clients | `python scripts/sdlc.py sync-skills` *(or `--client <name>`)* |
+| Verify gate & `REQ-ID` coverage | `python scripts/sdlc.py verify --gate <requirements\|design\|threat-model\|backlog\|implementation\|security-review\|all> --feature <slug>` |
 | Preview ticket creation | `python scripts/sdlc.py backlog push --file ... --dry-run` |
 | Start implementing a story | `python scripts/sdlc.py story start E1-S1` |
 | Generate PR description | `python scripts/sdlc.py story pr-body E1-S1 --output .sdlc/pr-body.md` |
@@ -159,7 +164,7 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 
 ## 5. Advanced Workflows (When You Need Them)
 
-   - **Large requirements (>40 REQs or >400 lines):** Use a vertical-slice pack (`docs/requirements/<feature>/`) with `python scripts/sdlc.py req` (`analyze`, `skeleton`, `split --dry-run`, `split`, `show --slice`). See [splitting-existing-docs.md](skills/sdlc-requirements-analyzer/references/splitting-existing-docs.md).
+- **Large requirements (>40 REQs or >400 lines):** Use a vertical-slice pack (`docs/requirements/<feature>/`) with `python scripts/sdlc.py req` (`analyze`, `skeleton`, `split --dry-run`, `split`, `show --slice`). See [splitting-existing-docs.md](skills/sdlc-requirements-analyzer/references/splitting-existing-docs.md).
 - **Switching AI clients mid-feature (opt-in):** Run `python scripts/sdlc.py checkpoint --client <name> --feature <slug> --phase <phase> --next "..."` and commit `.sdlc/`, then run `python scripts/sdlc.py resume` in the new client. See [state-protocol.md](skills/sdlc-session-handoff/references/state-protocol.md).
 - **CI enforcement & security config:** Commit `.github/workflows/security.yml` and `.github/workflows/sync-check.yml`, set your .NET/Node versions in `security.yml` if applicable, and toggle scanners (`auto` | `enabled` | `disabled`) in `.sdlc/config.yaml` under `security:`. See [docs/design/security-tooling-expansion.md](docs/design/security-tooling-expansion.md) for the full roadmap (including Roslyn, ESLint SDL, Squawk, pytm, and ZAP).
 - **Customize for your team:** Edit `skills/sdlc-system-design/references/design-principles.md`, `skills/sdlc-security-review/references/`, and `AGENTS.md`, then re-run `python scripts/sdlc.py sync-skills`.
@@ -172,6 +177,6 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 |---|---|
 | Agent does not see `sdlc-*` skills | Run `python scripts/sdlc.py sync-skills` and restart the client session |
 | Antigravity wrapper reads `.agents/` | Run `SDLC_SYNC_EXTRA=".agents/skills" python scripts/sdlc.py sync-skills` |
-| `python` fails on Windows Store alias | Run via `scripts/sdlc.cmd <cmd>` (auto-detects installed Python) |
+| `python` fails on Windows Store alias | Run via `scripts/sdlc.cmd <cmd>` (auto-detects installed Python) or `py -3 scripts/sdlc.py <cmd>` |
 | `gh CLI not installed or not authenticated` | Use `tracker: local` for offline tickets, or install `gh` and run `gh auth login` |
-| Duplicate skills in OpenCode | Remove `.opencode/skills` from `scripts/sdlc.py` `sync-skills` targets (OpenCode also reads `.claude/skills/`) |
+| Duplicate skills in OpenCode | Sync only your active client(s), e.g. `python scripts/sdlc.py sync-skills --client claude` (OpenCode also reads `.claude/skills/`) |

@@ -62,9 +62,11 @@ jobs:
         with:
           python-version: "3.12"
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9  # v4.3.1
+        if: hashFiles('**/*.csproj', '**/*.sln') != ''
         with:
           dotnet-version: 8.0.x          # TODO: set to your project's SDK version
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        if: hashFiles('**/package.json') != ''
         with:
           node-version: 20               # TODO: set to your frontend's Node version
       - name: Vulnerable dependencies (NuGet + npm)
@@ -88,7 +90,7 @@ jobs:
       - name: Install scanners
         run: pip install semgrep zizmor
       - name: Run security scanners
-        continue-on-error: true
+        continue-on-error: true   # framework repo includes test fixtures; downstream apps can pass --strict and remove continue-on-error
         run: python scripts/sdlc.py scan --feature ci
       - name: Save SARIF report (artifact)
         if: always() && hashFiles('.sdlc/reports/ci-findings.sarif') != ''
@@ -168,6 +170,8 @@ jobs:
           scan-ref: .
           format: sarif
           output: trivy-iac.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "1"
           skip-dirs: node_modules,.git,.sdlc,bin,obj,dist,build
       - name: Save Trivy SARIF (artifact)
         if: always() && hashFiles('trivy-iac.sarif') != ''
