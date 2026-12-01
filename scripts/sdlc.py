@@ -106,32 +106,47 @@ def run_cmd(args: List[str], cwd: Optional[Path] = None) -> Tuple[int, str, str]
 
 
 def parse_simple_yaml(path: Path) -> Dict[str, Any]:
-    """Lightweight YAML parser for key-value and nested maps without external PyYAML."""
+    """Lightweight YAML parser for key-value, nested maps, and simple lists without PyYAML."""
     if not path.is_file():
         return {}
     data: Dict[str, Any] = {}
-    stack: List[Tuple[int, Dict[str, Any]]] = [(-1, data)]
+    stack: List[Tuple[int, Any, Optional[Dict[str, Any]], Optional[str]]] = [(-1, data, None, None)]
     try:
         with open(path, "r", encoding="utf-8") as f:
             for raw_line in f:
                 line = raw_line.strip()
-                if not line or line.startswith("#") or line.startswith("- "):
+                if not line or line.startswith("#"):
                     continue
                 if " #" in line:
                     line = line.split(" #", 1)[0].strip()
+                indent = len(raw_line) - len(raw_line.lstrip(" \t"))
+                if line.startswith("- "):
+                    item_val = line[2:].strip().strip("\"'")
+                    while len(stack) > 1 and indent < stack[-1][0]:
+                        stack.pop()
+                    _ind, container, p_dict, p_key = stack[-1]
+                    if isinstance(container, dict) and not container and p_dict is not None and p_key is not None:
+                        new_list: List[str] = []
+                        p_dict[p_key] = new_list
+                        stack[-1] = (_ind, new_list, p_dict, p_key)
+                        container = new_list
+                    if isinstance(container, list):
+                        container.append(item_val)
+                    continue
                 if ":" not in line:
                     continue
-                indent = len(raw_line) - len(raw_line.lstrip(" \t"))
                 while len(stack) > 1 and indent <= stack[-1][0]:
                     stack.pop()
                 k, v = line.split(":", 1)
                 k = k.strip()
                 v = v.strip().strip("\"'")
                 target = stack[-1][1]
+                if not isinstance(target, dict):
+                    continue
                 if v == "":
                     child: Dict[str, Any] = {}
                     target[k] = child
-                    stack.append((indent, child))
+                    stack.append((indent, child, target, k))
                 else:
                     target[k] = v
         return data
@@ -253,18 +268,35 @@ def check_env(json_output: bool = False, strict: bool = False) -> int:
     else:
         record("codebase_map", "warn", f"Missing .sdlc/memory/codebase-map.md (run `{cli_prefix()} init`)")
 
-    # 7. Stack SDKs (.NET & Node)
+    # 7. Stack SDKs (.NET & Node) — stack-aware warnings
+    skip_dirs = {".git", "node_modules", "bin", "obj", "dist", "build", ".sdlc"}
+
+    def _repo_has_suffix(suffixes: Tuple[str, ...], exact_names: Tuple[str, ...] = ()) -> bool:
+        for dirpath, dirnames, filenames in os.walk(ROOT):
+            dirnames[:] = [d for d in dirnames if d not in skip_dirs and not d.startswith(".")]
+            for fn in filenames:
+                if fn in exact_names or fn.endswith(suffixes):
+                    return True
+        return False
+
+    has_dotnet = _repo_has_suffix((".csproj", ".sln", ".cs"))
+    has_node = _repo_has_suffix((), ("package.json",))
+
     code_dn, out_dn, _ = run_cmd(["dotnet", "--version"])
     if code_dn == 0:
         record("dotnet", "ok", f".NET SDK installed ({out_dn})")
+    elif has_dotnet:
+        record("dotnet", "warn", ".NET SDK (`dotnet`) not found in PATH (.NET files detected)")
     else:
-        record("dotnet", "warn", ".NET SDK (`dotnet`) not found in PATH")
+        record("dotnet", "ok", ".NET SDK (`dotnet`) not installed (optional; no .NET project files detected)")
 
     code_node, out_node, _ = run_cmd(["node", "--version"])
     if code_node == 0:
         record("node", "ok", f"Node.js installed ({out_node})")
+    elif has_node:
+        record("node", "warn", "Node.js (`node`) not found in PATH (package.json detected)")
     else:
-        record("node", "warn", "Node.js (`node`) not found in PATH")
+        record("node", "ok", "Node.js (`node`) not installed (optional; no package.json detected)")
 
     # 8. Security Scanners (respecting .sdlc/config.yaml security.scanners)
     sec_cfg = config.get("security") if isinstance(config.get("security"), dict) else {}
@@ -322,6 +354,20 @@ def check_env(json_output: bool = False, strict: bool = False) -> int:
         record("security_tools", "ok", f"All security scanners disabled in .sdlc/config.yaml ({', '.join(disabled_sec_tools)})")
     record("sarif", "ok", f"SARIF 2.1.0 reports -> .sdlc/reports/<feature>-findings.sarif (run `{cli_prefix()} scan --feature <slug>`)")
 
+    # Warn if unimplemented Phase 2/3 scanner keys are explicitly enabled in config
+    unimplemented_scanners = [
+        k for k in ("roslyn", "eslint_sdl", "squawk")
+        if str(sec_scanners.get(k, "")).lower() == "enabled"
+    ]
+    sec_opt = sec_cfg.get("optional") if isinstance(sec_cfg.get("optional"), dict) else {}
+    unimplemented_opt = [
+        k for k in ("pytm", "zap_ci_dast")
+        if str(sec_opt.get(k, "")).lower() == "true"
+    ]
+    if unimplemented_scanners or unimplemented_opt:
+        names = ", ".join(unimplemented_scanners + unimplemented_opt)
+        record("security_config", "warn", f"Config enables planned/unimplemented scanner(s): {names} (not executed by scan.py yet)")
+
     # Output Rendering
     if json_output:
         has_fail = any(r["status"] == "fail" for r in results)
@@ -369,40 +415,76 @@ def check_env(json_output: bool = False, strict: bool = False) -> int:
 # Command: verify (pre-flight gate verification)
 # ---------------------------------------------------------------------------
 
+_REQ_ID_RE = re.compile(r"\b(REQ-(?:[A-Z0-9]+-)?\d{3})\b")
+_REQ_DEF_RE = re.compile(r"(?m)^(?:#{1,6}\s+|[-*]\s+(?:\*\*)?)(REQ-(?:[A-Z0-9]+-)?\d{3})\b")
+
+
+def _collect_req_files(feature: str) -> List[Path]:
+    """Return requirement markdown files for either single-file or vertical-slice pack."""
+    req_dir = ROOT / "docs" / "requirements"
+    single = req_dir / f"{feature}.md"
+    if single.is_file():
+        return [single]
+    pack_dir = req_dir / feature
+    if pack_dir.is_dir():
+        files: List[Path] = []
+        slices_dir = pack_dir / "slices"
+        if slices_dir.is_dir():
+            files.extend(sorted(slices_dir.glob("*.md")))
+        nfr = pack_dir / "nfr.md"
+        if nfr.is_file():
+            files.append(nfr)
+        idx = pack_dir / "00-index.md"
+        if not files and idx.is_file():
+            files.append(idx)
+        return files
+    return []
+
+
+def _collect_req_ids(feature: str) -> Tuple[List[Path], set]:
+    """Return (files, set_of_req_ids) for a single-file or pack-mode feature."""
+    files = _collect_req_files(feature)
+    ids: set = set()
+    for fpath in files:
+        try:
+            ids.update(_REQ_ID_RE.findall(fpath.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            continue
+    return files, ids
+
+
 def verify_requirements(feature: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Validate requirements documents: ID formats, uniqueness, acceptance criteria."""
+    """Validate requirements documents (single-file and pack mode): ID formats and uniqueness."""
     findings = []
     req_dir = ROOT / "docs" / "requirements"
     if not req_dir.is_dir():
         findings.append({"level": "warn", "file": str(req_dir), "message": "docs/requirements/ directory not found"})
         return findings
 
-    # Find candidate files
     if feature:
-        # Check single file or pack
-        targets = [req_dir / f"{feature}.md", req_dir / feature / "00-index.md"]
-        target_files = [t for t in targets if t.is_file()]
-        if not target_files:
+        single = req_dir / f"{feature}.md"
+        pack_dir = req_dir / feature
+        single_targets = [single] if single.is_file() else []
+        pack_dirs = [pack_dir] if pack_dir.is_dir() and ((pack_dir / "00-index.md").is_file() or (pack_dir / "slices").is_dir()) else []
+        if not single_targets and not pack_dirs:
             findings.append({"level": "fail", "file": str(req_dir / feature), "message": f"Requirements file or pack for '{feature}' not found"})
             return findings
     else:
-        target_files = list(req_dir.glob("*.md")) + list(req_dir.glob("*/00-index.md"))
+        single_targets = sorted(req_dir.glob("*.md"))
+        pack_dirs = sorted({p.parent for p in req_dir.glob("*/00-index.md")})
 
-    id_regex = re.compile(r"\b(REQ-(?:[A-Z0-9]+-)?\d{3})\b")
-
-    for fpath in target_files:
+    for fpath in single_targets:
         try:
             content = fpath.read_text(encoding="utf-8", errors="replace")
         except Exception as e:
             findings.append({"level": "fail", "file": str(fpath), "message": f"Could not read file: {e}"})
             continue
 
-        ids_found = id_regex.findall(content)
+        ids_found = _REQ_ID_RE.findall(content)
         if not ids_found:
             findings.append({"level": "warn", "file": str(fpath.relative_to(ROOT)), "message": "No requirement IDs (matching REQ-NNN or REQ-SLICE-NNN) found"})
             continue
 
-        # Check duplicates
         seen = set()
         duplicates = set()
         for rid in ids_found:
@@ -423,27 +505,56 @@ def verify_requirements(feature: Optional[str] = None) -> List[Dict[str, Any]]:
                 "message": f"{len(seen)} requirement IDs defined and unique"
             })
 
+    for pdir in pack_dirs:
+        rel_pack = str(pdir.relative_to(ROOT))
+        pack_files = _collect_req_files(pdir.name)
+        if not pack_files:
+            findings.append({"level": "warn", "file": rel_pack, "message": "Requirements pack contains no slice or NFR files"})
+            continue
+        def_counts: Dict[str, List[str]] = {}
+        all_ids = set()
+        for pf in pack_files:
+            text = pf.read_text(encoding="utf-8", errors="replace")
+            all_ids.update(_REQ_ID_RE.findall(text))
+            defs = _REQ_DEF_RE.findall(text) or _REQ_ID_RE.findall(text)
+            for rid in defs:
+                def_counts.setdefault(rid, []).append(str(pf.relative_to(ROOT)))
+        dup_ids = sorted(rid for rid, locs in def_counts.items() if len(locs) > 1)
+        if not all_ids:
+            findings.append({"level": "warn", "file": rel_pack, "message": "No requirement IDs found in pack slices"})
+        elif dup_ids:
+            findings.append({"level": "fail", "file": rel_pack, "message": f"Duplicate requirement IDs across pack: {', '.join(dup_ids)}"})
+        else:
+            findings.append({"level": "ok", "file": rel_pack, "message": f"{len(all_ids)} requirement IDs across {len(pack_files)} pack file(s) unique"})
+
     return findings
 
 
 def verify_backlog(feature: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Validate backlog JSON files against schema structure (schema/backlog.schema.json)."""
+    """Validate backlog JSON files (single-file and pack mode) and REQ-ID coverage."""
     findings = []
     backlog_dir = ROOT / "docs" / "backlog"
     if not backlog_dir.is_dir():
+        if feature:
+            findings.append({"level": "fail", "file": f"docs/backlog/{feature}-backlog.json", "message": f"Backlog directory not found for '{feature}'"})
         return findings
 
     if feature:
-        target_files = [backlog_dir / f"{feature}-backlog.json"]
+        single = backlog_dir / f"{feature}-backlog.json"
+        pack_bl_dir = backlog_dir / feature
+        if single.is_file():
+            target_files = [single]
+        elif pack_bl_dir.is_dir() and list(pack_bl_dir.glob("*-backlog.json")):
+            target_files = sorted(pack_bl_dir.glob("*-backlog.json"))
+        else:
+            findings.append({"level": "fail", "file": f"docs/backlog/{feature}-backlog.json", "message": f"Backlog JSON for '{feature}' not found"})
+            return findings
     else:
-        target_files = list(backlog_dir.glob("*-backlog.json"))
+        target_files = sorted(backlog_dir.glob("*-backlog.json")) + sorted(backlog_dir.glob("*/*-backlog.json"))
+
+    covered_by_feature: Dict[str, set] = {}
 
     for fpath in target_files:
-        if not fpath.is_file():
-            if feature:
-                findings.append({"level": "fail", "file": str(fpath.relative_to(ROOT) if fpath.is_relative_to(ROOT) else fpath), "message": f"Backlog JSON for '{feature}' not found"})
-            continue
-
         rel_path = str(fpath.relative_to(ROOT))
         try:
             with open(fpath, "r", encoding="utf-8") as f:
@@ -452,11 +563,10 @@ def verify_backlog(feature: Optional[str] = None) -> List[Dict[str, Any]]:
             findings.append({"level": "fail", "file": rel_path, "message": f"Invalid JSON: {e}"})
             continue
 
-        # Schema assertions
         if data.get("schema_version") != 1:
             findings.append({"level": "warn", "file": rel_path, "message": f"Expected schema_version: 1, found: {data.get('schema_version')}"})
 
-        feat_name = data.get("feature")
+        feat_name = data.get("feature") or (fpath.parent.name if fpath.parent != backlog_dir else "")
         if not feat_name:
             findings.append({"level": "fail", "file": rel_path, "message": "Missing required field 'feature'"})
 
@@ -493,6 +603,9 @@ def verify_backlog(feature: Optional[str] = None) -> List[Dict[str, Any]]:
                 if not ac or not isinstance(ac, list) or len(ac) == 0:
                     missing_ac += 1
 
+            if feat_name:
+                covered_by_feature.setdefault(feat_name, set()).update(item.get("req_refs", []) or [])
+
         if duplicate_ids:
             findings.append({"level": "fail", "file": rel_path, "message": f"Duplicate item IDs in backlog: {', '.join(sorted(duplicate_ids))}"})
 
@@ -503,29 +616,29 @@ def verify_backlog(feature: Optional[str] = None) -> List[Dict[str, Any]]:
         else:
             findings.append({"level": "ok", "file": rel_path, "message": f"Backlog valid: {len(items)} items"})
 
-        # Cross-document REQ-ID coverage check against requirements
-        req_file = ROOT / "docs" / "requirements" / f"{feat_name}.md"
-        if req_file.is_file():
-            req_ids = set(re.findall(r"\b(REQ-(?:[A-Z0-9]+-)?\d{3})\b", req_file.read_text(encoding="utf-8", errors="replace")))
-            covered_reqs = set()
-            for item in items:
-                for ref in item.get("req_refs", []) or []:
-                    covered_reqs.add(ref)
-            uncovered = sorted(req_ids - covered_reqs)
-            if uncovered:
-                findings.append({"level": "fail", "file": rel_path, "message": f"Uncovered requirement IDs missing from backlog req_refs: {', '.join(uncovered)}"})
-            elif req_ids:
-                findings.append({"level": "ok", "file": rel_path, "message": f"All {len(req_ids)} requirement ID(s) covered by backlog items"})
+    # Cross-document REQ-ID coverage aggregated per feature (works for single-file and slice packs)
+    for feat_name, covered_reqs in sorted(covered_by_feature.items()):
+        req_files, req_ids = _collect_req_ids(feat_name)
+        if not req_files or not req_ids:
+            continue
+        uncovered = sorted(req_ids - covered_reqs)
+        label = f"docs/backlog/{feat_name}" if (backlog_dir / feat_name).is_dir() else f"docs/backlog/{feat_name}-backlog.json"
+        if uncovered:
+            findings.append({"level": "fail", "file": label, "message": f"Uncovered requirement IDs missing from backlog req_refs: {', '.join(uncovered)}"})
+        else:
+            findings.append({"level": "ok", "file": label, "message": f"All {len(req_ids)} requirement ID(s) covered by backlog items"})
 
     return findings
 
 
 def verify_design(feature: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Validate design documents: existence, REQ-ID coverage, and core sections."""
+    """Validate design documents (single-file and pack mode): existence, REQ-ID coverage, and sections."""
     findings = []
     design_dir = ROOT / "docs" / "design"
     req_dir = ROOT / "docs" / "requirements"
     if not design_dir.is_dir():
+        if feature:
+            findings.append({"level": "fail", "file": f"docs/design/{feature}.md", "message": f"Design document for '{feature}' not found"})
         return findings
 
     if feature:
@@ -533,27 +646,38 @@ def verify_design(feature: Optional[str] = None) -> List[Dict[str, Any]]:
     else:
         candidates = []
         if req_dir.is_dir():
+            seen_feats = set()
             for rf in sorted(req_dir.glob("*.md")):
-                if (design_dir / rf.name).is_file():
-                    candidates.append(rf.stem)
+                seen_feats.add(rf.stem)
+            for pf in sorted(req_dir.glob("*/00-index.md")):
+                seen_feats.add(pf.parent.name)
+            for feat in sorted(seen_feats):
+                if (design_dir / f"{feat}.md").is_file() or (design_dir / feat).is_dir():
+                    candidates.append(feat)
+                else:
+                    findings.append({"level": "warn", "file": f"docs/design/{feat}.md", "message": f"No design document yet for requirements '{feat}'"})
 
     for feat in candidates:
         dfile = design_dir / f"{feat}.md"
-        if not dfile.is_file():
-            findings.append({"level": "fail", "file": f"docs/design/{feat}.md", "message": f"Design document for '{feat}' not found"})
+        ddir = design_dir / feat
+        if dfile.is_file():
+            design_files = [dfile]
+            rel_path = str(dfile.relative_to(ROOT))
+        elif ddir.is_dir() and list(ddir.glob("*.md")):
+            design_files = sorted(ddir.glob("*.md"))
+            rel_path = str(ddir.relative_to(ROOT))
+        else:
+            findings.append({"level": "fail", "file": f"docs/design/{feat}.md", "message": f"Design document or pack for '{feat}' not found"})
             continue
 
-        rel_path = str(dfile.relative_to(ROOT))
-        content = dfile.read_text(encoding="utf-8", errors="replace")
-
-        rfile = req_dir / f"{feat}.md"
-        if rfile.is_file():
-            req_ids = set(re.findall(r"\b(REQ-(?:[A-Z0-9]+-)?\d{3})\b", rfile.read_text(encoding="utf-8", errors="replace")))
-            design_ids = set(re.findall(r"\b(REQ-(?:[A-Z0-9]+-)?\d{3})\b", content))
+        content = "\n\n".join(f.read_text(encoding="utf-8", errors="replace") for f in design_files)
+        req_files, req_ids = _collect_req_ids(feat)
+        if req_files and req_ids:
+            design_ids = set(_REQ_ID_RE.findall(content))
             missing = sorted(req_ids - design_ids)
             if missing:
                 findings.append({"level": "fail", "file": rel_path, "message": f"Requirement IDs not referenced in design: {', '.join(missing)}"})
-            elif req_ids:
+            else:
                 findings.append({"level": "ok", "file": rel_path, "message": f"All {len(req_ids)} requirement ID(s) referenced in design"})
 
         lower = content.lower()
@@ -569,6 +693,75 @@ def verify_design(feature: Optional[str] = None) -> List[Dict[str, Any]]:
             findings.append({"level": "warn", "file": rel_path, "message": f"Design missing recommended sections: {', '.join(missing_sections)}"})
         else:
             findings.append({"level": "ok", "file": rel_path, "message": "Design sections complete"})
+
+    return findings
+
+
+def verify_threat_model(feature: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Validate Mode A threat model artifacts (docs/security/<feature>-threats.md or pack)."""
+    findings = []
+    sec_dir = ROOT / "docs" / "security"
+    if feature:
+        single = sec_dir / f"{feature}-threats.md"
+        pack = sec_dir / feature
+        if single.is_file():
+            targets = [single]
+        elif pack.is_dir() and list(pack.glob("*-threats.md")):
+            targets = sorted(pack.glob("*-threats.md"))
+        else:
+            findings.append({"level": "fail", "file": f"docs/security/{feature}-threats.md", "message": f"Threat model for '{feature}' not found"})
+            return findings
+    else:
+        if not sec_dir.is_dir():
+            return findings
+        targets = sorted(sec_dir.glob("*-threats.md")) + sorted(sec_dir.glob("*/*-threats.md"))
+
+    for tf in targets:
+        rel_path = str(tf.relative_to(ROOT))
+        text = tf.read_text(encoding="utf-8", errors="replace")
+        threats = re.findall(r"\bT-\d{3}\b", text)
+        lower = text.lower()
+        if threats or "control" in lower or "stride" in lower:
+            msg = f"{len(set(threats))} threat ID(s) documented" if threats else "Threat model sections present"
+            findings.append({"level": "ok", "file": rel_path, "message": msg})
+        else:
+            findings.append({"level": "warn", "file": rel_path, "message": "Threat model has no T-### IDs or STRIDE/control sections"})
+    return findings
+
+
+def verify_security_review(feature: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Validate Mode B security review reports and/or SARIF scan outputs."""
+    findings = []
+    sec_dir = ROOT / "docs" / "security"
+    rep_dir = ROOT / ".sdlc" / "reports"
+    if feature:
+        reviews = [sec_dir / f"{feature}-review.md"] if (sec_dir / f"{feature}-review.md").is_file() else []
+        if (sec_dir / feature).is_dir():
+            reviews.extend(sorted((sec_dir / feature).glob("*-review.md")))
+        reports = [rep_dir / f"{feature}-findings.json"] if (rep_dir / f"{feature}-findings.json").is_file() else []
+        if not reviews and not reports:
+            findings.append({"level": "fail", "file": f"docs/security/{feature}-review.md", "message": f"No security review or scan findings JSON found for '{feature}'"})
+            return findings
+    else:
+        reviews = (sorted(sec_dir.glob("*-review.md")) + sorted(sec_dir.glob("*/*-review.md"))) if sec_dir.is_dir() else []
+        reports = sorted(rep_dir.glob("*-findings.json")) if rep_dir.is_dir() else []
+
+    for rf in reviews:
+        rel_path = str(rf.relative_to(ROOT))
+        lower = rf.read_text(encoding="utf-8", errors="replace").lower()
+        if "verdict" in lower:
+            findings.append({"level": "ok", "file": rel_path, "message": "Security review report present with verdict"})
+        else:
+            findings.append({"level": "warn", "file": rel_path, "message": "Security review report missing Verdict line"})
+
+    for jf in reports:
+        rel_path = str(jf.relative_to(ROOT))
+        try:
+            data = json.loads(jf.read_text(encoding="utf-8"))
+            count = len(data.get("findings", []))
+            findings.append({"level": "ok", "file": rel_path, "message": f"Normalized security scan report valid ({count} finding(s))"})
+        except Exception as exc:
+            findings.append({"level": "fail", "file": rel_path, "message": f"Invalid scan findings JSON: {exc}"})
 
     return findings
 
@@ -609,20 +802,25 @@ def verify_implementation() -> List[Dict[str, Any]]:
 
 
 def find_story(story_id: str, feature: Optional[str] = None) -> Tuple[Optional[Dict[str, Any]], Optional[str], Optional[Path]]:
-    """Find a story by ID across backlog files or templates."""
+    """Find a story by ID across backlog files (single-file or pack)."""
     backlog_dir = ROOT / "docs" / "backlog"
     candidates = []
     if feature:
         bf = backlog_dir / f"{feature}-backlog.json"
         if bf.is_file():
             candidates.append(bf)
+        pack_bl = backlog_dir / feature
+        if pack_bl.is_dir():
+            candidates.extend(sorted(pack_bl.glob("*-backlog.json")))
     else:
         if backlog_dir.is_dir():
             candidates.extend(sorted(backlog_dir.glob("*-backlog.json")))
+            candidates.extend(sorted(backlog_dir.glob("*/*-backlog.json")))
 
-    example_bf = ROOT / "skills" / "sdlc-backlog-breakdown" / "templates" / "backlog.example.json"
-    if example_bf.is_file() and example_bf not in candidates:
-        candidates.append(example_bf)
+    if os.environ.get("SDLC_ALLOW_EXAMPLE") == "1":
+        example_bf = ROOT / "skills" / "sdlc-backlog-breakdown" / "templates" / "backlog.example.json"
+        if example_bf.is_file() and example_bf not in candidates:
+            candidates.append(example_bf)
 
     for cf in candidates:
         try:
@@ -786,11 +984,24 @@ def verify_gate(gate: Optional[str] = None, feature: Optional[str] = None, json_
     if not gate or gate in ["design", "all"]:
         all_findings.extend(verify_design(feature))
 
+    if not gate or gate in ["threat-model", "all"]:
+        all_findings.extend(verify_threat_model(feature))
+
     if not gate or gate in ["backlog", "all"]:
         all_findings.extend(verify_backlog(feature))
 
     if not gate or gate in ["implementation", "all"]:
         all_findings.extend(verify_implementation())
+
+    if not gate or gate in ["security-review", "all"]:
+        all_findings.extend(verify_security_review(feature))
+
+    if not all_findings and ((gate and gate != "all") or feature):
+        all_findings.append({
+            "level": "fail",
+            "file": feature or gate or "gate",
+            "message": f"No matching artifacts found for gate '{gate or 'all'}'" + (f" (feature '{feature}')" if feature else ""),
+        })
 
     if json_output:
         has_fail = any(f["level"] == "fail" for f in all_findings)
@@ -870,7 +1081,7 @@ def cmd_resume(client: Optional[str] = None) -> int:
     return 0
 
 
-def cmd_install(target: str, tracker: str = "local", dry_run: bool = False, force: bool = False) -> int:
+def cmd_install(target: str, tracker: str = "local", dry_run: bool = False, force: bool = False, ref: str = "release") -> int:
     """Delegate to the standalone install.py bootstrap installer (single source of truth)."""
     import importlib.util
 
@@ -882,7 +1093,7 @@ def cmd_install(target: str, tracker: str = "local", dry_run: bool = False, forc
     spec = importlib.util.spec_from_file_location("sdlc_installer", installer_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.run(target=target, tracker=tracker, dry_run=dry_run, force=force, remote=False)
+    return module.run(target=target, tracker=tracker, dry_run=dry_run, force=force, remote=False, ref=ref)
 
 
 def cmd_init() -> int:
@@ -1095,15 +1306,22 @@ def cmd_checkpoint(
     return 0
 
 
-def cmd_sync_skills(check: bool = False) -> int:
+def cmd_sync_skills(check: bool = False, clients: Optional[List[str]] = None) -> int:
     """Publish canonical skills/ to client directories or check for drift."""
     import shutil
     src = ROOT / "skills"
+    client_map = {
+        "claude": ROOT / ".claude" / "skills",
+        "copilot": ROOT / ".github" / "skills",
+        "opencode": ROOT / ".opencode" / "skills",
+        "antigravity": ROOT / ".agent" / "skills",
+    }
+    selected = set(clients or ["all"])
+    use_all = "all" in selected
+
     targets = [
-        ROOT / ".claude" / "skills",
-        ROOT / ".github" / "skills",
-        ROOT / ".opencode" / "skills",
-        ROOT / ".agent" / "skills",
+        path for name, path in client_map.items()
+        if use_all or name in selected
     ]
     extra = os.environ.get("SDLC_SYNC_EXTRA", "").strip()
     if extra:
@@ -1144,36 +1362,38 @@ def cmd_sync_skills(check: bool = False) -> int:
             print(f"synced -> {tgt.relative_to(ROOT)}")
 
     # Cursor rules
-    cursor_rules_dir = ROOT / ".cursor" / "rules"
-    cursor_rules_dir.mkdir(parents=True, exist_ok=True)
-    for sdir in sorted(src.iterdir()):
-        if not sdir.is_dir():
-            continue
-        skill_name = sdir.name
-        skill_file = sdir / "SKILL.md"
-        desc = ""
-        if skill_file.is_file():
-            for line in skill_file.read_text(encoding="utf-8").splitlines():
-                if line.startswith("description:"):
-                    desc = line.split("description:", 1)[1].strip().strip("\"'")
-                    break
-        mdc_content = f"""---
+    if use_all or "cursor" in selected:
+        cursor_rules_dir = ROOT / ".cursor" / "rules"
+        if not check:
+            cursor_rules_dir.mkdir(parents=True, exist_ok=True)
+        for sdir in sorted(src.iterdir()):
+            if not sdir.is_dir():
+                continue
+            skill_name = sdir.name
+            skill_file = sdir / "SKILL.md"
+            desc = ""
+            if skill_file.is_file():
+                for line in skill_file.read_text(encoding="utf-8").splitlines():
+                    if line.startswith("description:"):
+                        desc = line.split("description:", 1)[1].strip().strip("\"'")
+                        break
+            mdc_content = f"""---
 description: "{desc}"
 alwaysApply: false
 ---
 Follow the skill defined in `skills/{skill_name}/SKILL.md` (read it fully, plus any files it references
 in `references/`, `templates/`, and `scripts/`). Shared rules and approval gates: @AGENTS.md
 """
-        target_mdc = cursor_rules_dir / f"{skill_name}.mdc"
-        if check:
-            if not target_mdc.is_file() or target_mdc.read_text(encoding="utf-8").replace("\r\n", "\n") != mdc_content.replace("\r\n", "\n"):
-                print(f"DRIFT: {target_mdc.relative_to(ROOT)} differs from generated stub")
-                drift = True
-        else:
-            target_mdc.write_text(mdc_content, encoding="utf-8")
+            target_mdc = cursor_rules_dir / f"{skill_name}.mdc"
+            if check:
+                if not target_mdc.is_file() or target_mdc.read_text(encoding="utf-8").replace("\r\n", "\n") != mdc_content.replace("\r\n", "\n"):
+                    print(f"DRIFT: {target_mdc.relative_to(ROOT)} differs from generated stub")
+                    drift = True
+            else:
+                target_mdc.write_text(mdc_content, encoding="utf-8")
 
-    if not check:
-        print("generated -> .cursor/rules/*.mdc")
+        if not check:
+            print("generated -> .cursor/rules/*.mdc")
 
     if check:
         if drift:
@@ -1346,7 +1566,12 @@ def main():
 
     # verify
     p_verify = subparsers.add_parser("verify", help="Run pre-flight gate verification on artifacts")
-    p_verify.add_argument("--gate", choices=["requirements", "design", "backlog", "implementation", "all"], default="all", help="Target gate")
+    p_verify.add_argument(
+        "--gate",
+        choices=["requirements", "design", "threat-model", "backlog", "implementation", "security-review", "all"],
+        default="all",
+        help="Target gate",
+    )
     p_verify.add_argument("--feature", help="Target feature name")
     p_verify.add_argument("--json", action="store_true", help="Output findings in JSON format")
 
@@ -1424,13 +1649,20 @@ def main():
     p_cp.add_argument("--note", help="Note text to record")
 
     # sync-skills
-    p_sync = subparsers.add_parser("sync-skills", help="Sync skills to all client directories")
+    p_sync = subparsers.add_parser("sync-skills", help="Sync skills to client directories")
     p_sync.add_argument("--check", action="store_true", help="Check for drift without copying")
+    p_sync.add_argument(
+        "--client",
+        action="append",
+        choices=["all", "claude", "copilot", "cursor", "opencode", "antigravity"],
+        help="Target client(s) to sync (repeatable; default: all)",
+    )
 
     # install
     p_install = subparsers.add_parser("install", help="Copy SDLCOrchestrAI pack files into a target repository")
     p_install.add_argument("--target", "-t", default=os.getcwd(), help="Target repository directory (default: current directory)")
     p_install.add_argument("--tracker", choices=["local", "github"], default="local", help="Tracker mode for .sdlc/config.yaml (default: local)")
+    p_install.add_argument("--ref", default="release", help="Git ref/tag/SHA for remote installs (default: release)")
     p_install.add_argument("--dry-run", "-n", action="store_true", help="Preview only; writes nothing (re-run without --dry-run to install)")
     p_install.add_argument("--force", "-f", action="store_true", help="Overwrite existing files")
 
@@ -1504,9 +1736,9 @@ def main():
             note=args.note,
         ))
     elif args.subcommand == "sync-skills":
-        sys.exit(cmd_sync_skills(check=args.check))
+        sys.exit(cmd_sync_skills(check=args.check, clients=args.client))
     elif args.subcommand == "install":
-        sys.exit(cmd_install(target=args.target, tracker=args.tracker, dry_run=args.dry_run, force=args.force))
+        sys.exit(cmd_install(target=args.target, tracker=args.tracker, dry_run=args.dry_run, force=args.force, ref=args.ref))
     elif args.subcommand == "init":
         sys.exit(cmd_init())
     elif args.subcommand == "render":

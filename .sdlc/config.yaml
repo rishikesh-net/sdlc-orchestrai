@@ -25,12 +25,8 @@ security:
     zizmor: auto                # GitHub Actions workflow security (scan.py sast)
     dotnet: auto                # dotnet list package --vulnerable
     npm_audit: auto             # npm audit --audit-level=high
-    roslyn: auto                # .NET CA*/SCS* SARIF during build (opt-in / deep)
-    eslint_sdl: auto            # React ESLint SDL (when configured in package.json)
-    squawk: auto                # PostgreSQL migration SQL linter
-  optional:
-    pytm: false                 # Mode A threat-model-as-code helper
-    zap_ci_dast: false          # CI-only ephemeral OpenAPI DAST
+  # Planned Phase 2/3 tools (see docs/design/security-tooling-expansion.md):
+  # roslyn, eslint_sdl, squawk, pytm, zap_ci_dast
 
 # Credentials for future adapters must come from environment variables, never this file:
 #   JIRA_BASE_URL / JIRA_EMAIL / JIRA_API_TOKEN

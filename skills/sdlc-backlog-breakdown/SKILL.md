@@ -71,8 +71,4 @@ When requirements are a pack, break down **one slice at a time** so each backlog
 4. Coverage: every REQ-ID of the slice appears in at least one item. Check with `python scripts/sdlc.py graph backlog-to-graph --file <file> --apply` then `python scripts/sdlc.py graph gaps`.
 5. Dry-run and push per slice file (`python scripts/sdlc.py backlog push --file docs/backlog/<feature>/<slice>-backlog.json --dry-run`). Slice epics can be pushed independently, in dependency order.
 6. Gate per slice: `python scripts/sdlc.py checkpoint --client <your-client> --feature <feature> --phase backlog --slice <slice> --gate backlog=in-review --artifact docs/backlog/<feature>/<slice>-backlog.json`.
-7. Optional parallel breakdown: after per-slice design approval, the lead can run
-   `python scripts/sdlc.py slices plan --feature <feature> --stage backlog`, dispatch one agent per work order,
-   then `sdlc slices check --feature <feature> --stage backlog`. Subagents write only their
-   `docs/backlog/<feature>/<slice>-backlog.{json,md}` and notes; they must not run `backlog push` or checkpoint.
-   The lead reconciles epics/dependencies, dry-runs, and pushes after human approval.
+7. Optional parallel breakdown: after per-slice design approval, the lead can assign one subagent per slice (`python scripts/sdlc.py req show --feature <feature> --slice <slice>`). Subagents write only their `docs/backlog/<feature>/<slice>-backlog.{json,md}`; they must not run `backlog push` or `checkpoint`. The lead reconciles epics/dependencies, runs `python scripts/sdlc.py verify --gate backlog --feature <feature>`, dry-runs, and pushes after human approval.

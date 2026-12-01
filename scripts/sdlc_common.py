@@ -40,32 +40,48 @@ def find_repo_root(start: Optional[Path] = None) -> Path:
 
 
 def parse_simple_yaml(path: Path) -> Dict[str, Any]:
-    """Lightweight YAML parser for key-value and nested maps without PyYAML."""
+    """Lightweight YAML parser for key-value, nested maps, and simple lists without PyYAML."""
     if not path.is_file():
         return {}
     data: Dict[str, Any] = {}
-    stack: List[Tuple[int, Dict[str, Any]]] = [(-1, data)]
+    # Stack entries: (indent, container, parent_dict, parent_key)
+    stack: List[Tuple[int, Any, Optional[Dict[str, Any]], Optional[str]]] = [(-1, data, None, None)]
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             for raw_line in handle:
                 line = raw_line.strip()
-                if not line or line.startswith("#") or line.startswith("- "):
+                if not line or line.startswith("#"):
                     continue
                 if " #" in line:
                     line = line.split(" #", 1)[0].strip()
+                indent = len(raw_line) - len(raw_line.lstrip(" \t"))
+                if line.startswith("- "):
+                    item_val = line[2:].strip().strip("\"'")
+                    while len(stack) > 1 and indent < stack[-1][0]:
+                        stack.pop()
+                    _ind, container, p_dict, p_key = stack[-1]
+                    if isinstance(container, dict) and not container and p_dict is not None and p_key is not None:
+                        new_list: List[str] = []
+                        p_dict[p_key] = new_list
+                        stack[-1] = (_ind, new_list, p_dict, p_key)
+                        container = new_list
+                    if isinstance(container, list):
+                        container.append(item_val)
+                    continue
                 if ":" not in line:
                     continue
-                indent = len(raw_line) - len(raw_line.lstrip(" \t"))
                 while len(stack) > 1 and indent <= stack[-1][0]:
                     stack.pop()
                 key, value = line.split(":", 1)
                 key = key.strip()
                 value = value.strip().strip("\"'")
                 target = stack[-1][1]
+                if not isinstance(target, dict):
+                    continue
                 if value == "":
                     child: Dict[str, Any] = {}
                     target[key] = child
-                    stack.append((indent, child))
+                    stack.append((indent, child, target, key))
                 else:
                     target[key] = value
         return data

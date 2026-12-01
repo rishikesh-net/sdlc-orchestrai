@@ -10,24 +10,24 @@ SDLCOrchestrAI gives AI coding agents a repeatable, gate-driven workflow tuned f
 
 ## Install (curl bootstrap)
 
-Run this from the root of the repository you want to add SDLCOrchestrAI to. This **copies** the pack into the current directory and writes `.sdlc/config.yaml`:
+Run this from the root of the repository you want to add SDLCOrchestrAI to. This **copies** the pack into the current directory, writes `.sdlc/config.yaml`, and updates `.gitignore` for generated client folders and scan reports:
 
 ```bash
 # macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python3 -
 
-# Windows (PowerShell)
-Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python -
+# Windows (PowerShell — use py -3 if `python` hits the Microsoft Store alias)
+Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | py -3 -
 ```
 
 Preview first (optional) — `--dry-run` only lists what *would* be copied and **writes nothing**:
 
 ```bash
 # Windows (PowerShell)
-Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | python - --dry-run
+Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | py -3 - --dry-run
 ```
 
-Pass flags after `python -` / `python`, e.g. `... | python3 - -t ../my-app --tracker github`. Use `--force` to overwrite files that already exist.
+Pass flags after `-`, e.g. `... | python3 - -t ../my-app --tracker github --ref v0.1.0` (`--ref` pins a tag or commit SHA instead of `release`; `--force` overwrites existing files).
 Prefer copying files by hand? See [GETTING_STARTED.md](GETTING_STARTED.md).
 
 ---
@@ -55,13 +55,13 @@ Traceability runs end to end: `REQ-012` -> design section -> `E1-S3` -> ticket `
 
 ## 2-Minute Quick Start
 
-1. **Copy the pack into your repository** (`LICENSE`, `VERSION`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `.sdlc/config.yaml`, `.sdlc/schema/`, and `.github/workflows/security.yml`).
+1. **Copy the pack into your repository** (`LICENSE`, `VERSION`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `install.py`, `.sdlc/config.yaml`, `.sdlc/schema/`, `.github/workflows/security.yml`, and `.github/workflows/sync-check.yml`, plus `.gitignore` rules for generated client folders).
 2. **Check your environment and sync skills to your client:**
    ```bash
    python scripts/sdlc.py check-env
-   python scripts/sdlc.py sync-skills
+   python scripts/sdlc.py sync-skills          # or --client claude|copilot|cursor|opencode|antigravity
    ```
-   *(Shortcut launchers: `scripts/sdlc.cmd` on Windows CMD/PowerShell, `./scripts/sdlc` on macOS/Linux.)*
+   *(Shortcut launchers: `scripts/sdlc.cmd` or `scripts/sdlc.ps1` on Windows — auto-detects installed Python even when `python` hits the Store alias — and `./scripts/sdlc` on macOS/Linux.)*
 3. **Start your first feature** by asking your AI client:
    > *"Here's the feature request: customers should be able to choose which email notifications they receive. Turn it into requirements using sdlc-requirements-analyzer."*
 
@@ -82,7 +82,7 @@ Traceability runs end to end: `REQ-012` -> design section -> `E1-S3` -> ticket `
 
 ## Supported clients
 
-Edit only `skills/` and `AGENTS.md`. Running `python scripts/sdlc.py sync-skills` generates local, `.gitignore`d copies for every client:
+Edit only `skills/` and `AGENTS.md`. Running `python scripts/sdlc.py sync-skills` (or `--client <name>`) generates local, `.gitignore`d copies:
 
 | Client | Instructions | Local skill folder |
 |---|---|---|
@@ -96,9 +96,9 @@ Edit only `skills/` and `AGENTS.md`. Running `python scripts/sdlc.py sync-skills
 
 ## Guardrails & CI
 
-- **Human gates between phases:** `python scripts/sdlc.py verify --gate <gate> --feature <slug>` validates `REQ-ID` uniqueness and cross-doc coverage before approval.
-- **Dry-run before side effects:** `python scripts/sdlc.py backlog push` always requires `--dry-run` review before creating GitHub or local tickets.
-- **Security built in & configurable:** `.github/workflows/security.yml` auto-detects languages for CodeQL, runs `gitleaks`, `semgrep`, `zizmor`, `trivy` IaC scans, and dependency audits (`dotnet`, `npm`, `osv-scanner`), and uploads SARIF 2.1.0 artifacts. Every scanner is configurable (`auto` / `enabled` / `disabled`) in `.sdlc/config.yaml` under `security:`.
+- **Human gates between phases:** `python scripts/sdlc.py verify --gate <requirements|design|threat-model|backlog|implementation|security-review|all> --feature <slug>` validates `REQ-ID` uniqueness and cross-doc coverage (single files and requirements packs) before approval.
+- **Dry-run before side effects:** Preview ticket creation with `python scripts/sdlc.py backlog push --file ... --dry-run` before applying.
+- **Security built in & configurable:** `.github/workflows/security.yml` enforces `gitleaks` secret scanning, `SDLC_STRICT=1` dependency audits (`dotnet`, `npm`, `osv-scanner`), CodeQL (auto-detected languages), and blocking `trivy` Critical/High IaC checks, while running `semgrep`/`zizmor` and uploading SARIF 2.1.0 artifacts. Scanners are configurable (`auto` / `enabled` / `disabled`) in `.sdlc/config.yaml` under `security:`.
 - **Drift & state checks:** `.github/workflows/sync-check.yml` verifies skill generation, `state.json` schema validity, unit tests, and requirements packs.
 - **No secrets in docs or memory:** Reports cite `file:line` only.
 

@@ -38,6 +38,23 @@ from typing import Optional
 GITHUB_REPO = "rishikesh-net/sdlc-orchestrai"
 GITHUB_RELEASE_TARBALL = f"https://github.com/{GITHUB_REPO}/archive/refs/heads/release.tar.gz"
 
+GITIGNORE_ENTRIES = [
+    ".sdlc/reports/*",
+    "!.sdlc/reports/.gitkeep",
+    ".agent/",
+    ".claude/",
+    ".cursor/",
+    ".github/skills/",
+    ".opencode/",
+]
+
+
+def _tarball_url(ref: str = "release") -> str:
+    """Return the GitHub tarball URL for a branch, tag, or commit SHA."""
+    if not ref or ref == "release":
+        return GITHUB_RELEASE_TARBALL
+    return f"https://github.com/{GITHUB_REPO}/archive/{ref}.tar.gz"
+
 # Pack files/dirs to copy from source root -> target root.
 # (source_rel, target_rel, is_dir)
 PACK_ITEMS = [
@@ -143,6 +160,30 @@ def _write_config(target: Path, tracker: str, force: bool, dry_run: bool) -> boo
     return True
 
 
+def _ensure_gitignore(target: Path, dry_run: bool) -> bool:
+    """Idempotently add SDLCOrchestrAI client/report ignore entries to .gitignore."""
+    gi = target / ".gitignore"
+    existing_text = ""
+    existing_lines = set()
+    if gi.is_file():
+        existing_text = gi.read_text(encoding="utf-8", errors="replace")
+        existing_lines = {line.strip() for line in existing_text.splitlines()}
+    missing = [entry for entry in GITIGNORE_ENTRIES if entry not in existing_lines]
+    if not missing:
+        print("  skipped  .gitignore  (already contains SDLCOrchestrAI entries)")
+        return False
+    if dry_run:
+        _print(f"  update   .gitignore  (+{len(missing)} SDLCOrchestrAI ignore entries)", dry_run=True)
+        return True
+    block_lines = ["", "# SDLCOrchestrAI (auto-generated client skills & scan reports)"] + missing
+    prefix = existing_text.rstrip("\r\n")
+    new_text = (prefix + "\n" if prefix else "") + "\n".join(block_lines).lstrip("\n") + "\n"
+    gi.parent.mkdir(parents=True, exist_ok=True)
+    gi.write_text(new_text, encoding="utf-8")
+    print(f"  OK  .gitignore  (+{len(missing)} SDLCOrchestrAI ignore entries)")
+    return True
+
+
 def _post_install_checklist(target: Path) -> None:
     scripts_prefix = "python scripts/sdlc.py"
     if sys.platform == "win32":
@@ -202,6 +243,11 @@ def _install_local(source: Path, target: Path, tracker: str, force: bool, dry_ru
     else:
         skipped += 1
 
+    if _ensure_gitignore(target, dry_run):
+        copied += 1
+    else:
+        skipped += 1
+
     if dry_run:
         print()
         print(
@@ -239,13 +285,13 @@ def _find_source_prefix(tf: tarfile.TarFile) -> str:
     return ""
 
 
-def _install_remote(target: Path, tracker: str, force: bool, dry_run: bool) -> int:
+def _install_remote(target: Path, tracker: str, force: bool, dry_run: bool, ref: str = "release") -> int:
     print("\nSDLCOrchestrAI bootstrap installer")
-    print(f"Installing into: {target}\n")
+    print(f"Installing into: {target} (ref: {ref})\n")
 
     with tempfile.TemporaryDirectory() as tmp:
         tarball = Path(tmp) / "sdlc-orchestrai.tar.gz"
-        _download_tarball(GITHUB_RELEASE_TARBALL, tarball)
+        _download_tarball(_tarball_url(ref), tarball)
 
         extract_dir = Path(tmp) / "extracted"
         with tarfile.open(tarball, "r:gz") as tf:
@@ -280,6 +326,7 @@ def run(
     dry_run: bool = False,
     force: bool = False,
     remote: Optional[bool] = None,
+    ref: str = "release",
 ) -> int:
     """Install the pack into *target*.
 
@@ -290,7 +337,7 @@ def run(
     if remote is None:
         remote = _is_remote_execution()
     if remote:
-        return _install_remote(target_path, tracker, force, dry_run)
+        return _install_remote(target_path, tracker, force, dry_run, ref=ref)
     source = Path(__file__).resolve().parent
     return _install_local(source=source, target=target_path, tracker=tracker, force=force, dry_run=dry_run)
 
@@ -313,6 +360,11 @@ def main() -> int:
         help="Tracker mode written to .sdlc/config.yaml (default: local - no auth required)",
     )
     parser.add_argument(
+        "--ref",
+        default="release",
+        help="Git branch, tag, or commit SHA to download in remote mode (default: release)",
+    )
+    parser.add_argument(
         "--dry-run", "-n",
         action="store_true",
         help="Preview only; writes nothing (re-run without --dry-run to install)",
@@ -329,6 +381,7 @@ def main() -> int:
         tracker=args.tracker,
         dry_run=args.dry_run,
         force=args.force,
+        ref=args.ref,
     )
 
 
