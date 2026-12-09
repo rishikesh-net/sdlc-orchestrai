@@ -286,13 +286,26 @@ class LocalAdapter:
         return items
 
 
+def _detect_github_repo(root: Path) -> str:
+    """Infer owner/repo from `git remote get-url origin`, or return empty string."""
+    proc = _run(["git", "-C", str(root), "remote", "get-url", "origin"])
+    if not proc or proc.returncode != 0:
+        return ""
+    url = (proc.stdout or "").strip()
+    match = re.search(r"github\.com[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$", url)
+    return match.group(1) if match else ""
+
+
 class GitHubAdapter:
     name = "github"
 
     def __init__(self, root: Path, config: Dict[str, Any], dry: bool) -> None:
         github_cfg = config.get("github") if isinstance(config.get("github"), dict) else {}
         github_cfg = github_cfg or {}
-        self.repo = str(os.environ.get("SDLC_REPO") or github_cfg.get("repo") or "")
+        raw_repo = str(os.environ.get("SDLC_REPO") or github_cfg.get("repo") or "")
+        if not raw_repo or raw_repo == "your-org/your-repo":
+            raw_repo = _detect_github_repo(root)
+        self.repo = raw_repo
         self.project = str(github_cfg.get("project_number") or "")
         self.owner = str(github_cfg.get("project_owner") or (self.repo.split("/")[0] if "/" in self.repo else ""))
         if not self.repo or self.repo == "your-org/your-repo":
@@ -490,6 +503,9 @@ def push(args: argparse.Namespace) -> int:
         raise BacklogError(f"{path} is not a valid backlog (schema_version 1 with items[])")
 
     items: List[Dict[str, Any]] = data["items"]
+    for item in items:
+        if not item.get("id") or not item.get("type") or not item.get("title"):
+            raise BacklogError(f"item missing required id/type/title: {item}")
     ids = [item.get("id") for item in items]
     duplicates = sorted({str(i) for i in ids if ids.count(i) > 1})
     if duplicates:
@@ -559,6 +575,16 @@ def push(args: argparse.Namespace) -> int:
         if note:
             print(note)
         return 0
+
+    missing_ac = [
+        str(item.get("id")) for item in selected
+        if item.get("type") == "story" and not (item.get("acceptance_criteria") or [])
+    ]
+    if missing_ac:
+        print(
+            f"WARN: story item(s) missing acceptance_criteria: {', '.join(missing_ac)}",
+            file=sys.stderr,
+        )
 
     print()
     print("Ensuring labels...")
