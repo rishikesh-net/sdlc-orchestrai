@@ -8,7 +8,7 @@ Go from a fresh repository to your first feature flowing through requirements, s
 
 | Tool | Needed for | Check |
 |---|---|---|
-| **Python 3.8+** | Universal CLI (`scripts/sdlc.py`) | `python --version` |
+| **Python 3.8+** | Universal CLI (`scripts/sdlc.py`) | `python3 --version` *(or `py -3 --version` on Windows)* |
 | **Git** | Branches and version control | `git --version` |
 | **An AI client** | Claude Code, Copilot, Cursor, OpenCode, or Antigravity | — |
 | **GitHub CLI (`gh`)** | *Optional* — only needed when pushing to GitHub Issues/PRs | `gh --version` |
@@ -30,7 +30,7 @@ Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestra
 ```
 
 This copies the pack, writes `.sdlc/config.yaml`, and updates `.gitignore` — skip steps 1–2 below and continue at step 3.
-Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target another folder, `--ref <tag|sha>` to pin a release version, and `--force` to overwrite existing files. If a run reports "Nothing copied", the pack is already present in your target folder.
+Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target another folder, `--ref <tag|sha>` to pin a release version, `--upgrade` to update pack files while keeping `.sdlc/config.yaml`, and `--force` to overwrite everything. If a run reports "Nothing copied", the pack is already present in your target folder.
 
 **Option B — copy the pack files manually.**
 
@@ -49,7 +49,7 @@ Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target an
      ```yaml
      tracker: github
      github:
-       repo: your-org/your-repo
+       repo: your-org/your-repo  # optional if git origin is a GitHub remote
        project_number: ""     # optional GitHub Projects v2 number
        project_owner: ""      # optional; defaults to repo owner
      ```
@@ -124,8 +124,8 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 ### Step 5: Implement Story to PR
 1. Inspect story criteria and start an isolated branch (`feat/<id>-<slug>`):
    ```bash
-   python scripts/sdlc.py story show E1-S1
-   python scripts/sdlc.py story start E1-S1
+   python scripts/sdlc.py story show E1-S1 --feature <feature>
+   python scripts/sdlc.py story start E1-S1 --feature <feature>
    ```
 2. Ask your agent:
    > *"Implement story E1-S1 using sdlc-feature-implementer."*
@@ -133,14 +133,14 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 3. Verify the implementation gate and generate the PR body:
    ```bash
    python scripts/sdlc.py verify --gate implementation
-   python scripts/sdlc.py story pr-body E1-S1 --output .sdlc/pr-body.md
+   python scripts/sdlc.py story pr-body E1-S1 --feature <feature> --output .sdlc/pr-body.md
    gh pr create --body-file .sdlc/pr-body.md
    ```
 
 ### Step 6: Pre-Merge Security Review
 - **Prompt:**
   > *Security review my branch against main.*
-- **Output:** `docs/security/<name>-review.md` with OWASP/stack findings and merge verdict.
+- **Output:** `docs/security/<feature>-review.md` with OWASP/stack findings and merge verdict.
 - **Check:**
   ```bash
   python scripts/sdlc.py verify --gate security-review --feature <feature>
@@ -154,10 +154,10 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 |---|---|
 | Check environment & config | `python scripts/sdlc.py check-env` |
 | Sync edited skills to clients | `python scripts/sdlc.py sync-skills` *(or `--client <name>`)* |
-| Verify gate & `REQ-ID` coverage | `python scripts/sdlc.py verify --gate <requirements\|design\|threat-model\|backlog\|implementation\|security-review\|all> --feature <slug>` |
+| Verify gate & `REQ-ID` coverage | `python scripts/sdlc.py verify --gate <requirements\|design\|threat-model\|backlog\|implementation\|security-review\|all> --feature <slug> [--strict]` |
 | Preview ticket creation | `python scripts/sdlc.py backlog push --file ... --dry-run` |
-| Start implementing a story | `python scripts/sdlc.py story start E1-S1` |
-| Generate PR description | `python scripts/sdlc.py story pr-body E1-S1 --output .sdlc/pr-body.md` |
+| Start implementing a story | `python scripts/sdlc.py story start E1-S1 --feature <slug>` |
+| Generate PR description | `python scripts/sdlc.py story pr-body E1-S1 --feature <slug> --output .sdlc/pr-body.md` |
 | Run local security scans | `python scripts/sdlc.py scan --feature <slug>` |
 
 ---
@@ -166,7 +166,7 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 
 - **Large requirements (>40 REQs or >400 lines):** Use a vertical-slice pack (`docs/requirements/<feature>/`) with `python scripts/sdlc.py req` (`analyze`, `skeleton`, `split --dry-run`, `split`, `show --slice`). See [splitting-existing-docs.md](skills/sdlc-requirements-analyzer/references/splitting-existing-docs.md).
 - **Switching AI clients mid-feature (opt-in):** Run `python scripts/sdlc.py checkpoint --client <name> --feature <slug> --phase <phase> --next "..."` and commit `.sdlc/`, then run `python scripts/sdlc.py resume` in the new client. See [state-protocol.md](skills/sdlc-session-handoff/references/state-protocol.md).
-- **CI enforcement & security config:** Commit `.github/workflows/security.yml` and `.github/workflows/sync-check.yml`, set your .NET/Node versions in `security.yml` if applicable, and toggle scanners (`auto` | `enabled` | `disabled`) in `.sdlc/config.yaml` under `security:`. See [docs/design/security-tooling-expansion.md](docs/design/security-tooling-expansion.md) for the full roadmap (including Roslyn, ESLint SDL, Squawk, pytm, and ZAP).
+- **CI enforcement & security config:** Commit `.github/workflows/security.yml` and `.github/workflows/sync-check.yml`, set your .NET/Node versions in `security.yml` if applicable, and toggle scanners (`auto` | `enabled` | `disabled`) in `.sdlc/config.yaml` under `security:`. See [security-tooling-expansion.md](https://github.com/rishikesh-net/sdlc-orchestrai/blob/release/docs/design/security-tooling-expansion.md) for the full roadmap (including Roslyn, ESLint SDL, Squawk, pytm, and ZAP).
 - **Customize for your team:** Edit `skills/sdlc-system-design/references/design-principles.md`, `skills/sdlc-security-review/references/`, and `AGENTS.md`, then re-run `python scripts/sdlc.py sync-skills`.
 
 ---

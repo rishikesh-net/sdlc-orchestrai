@@ -27,7 +27,7 @@ Preview first (optional) — `--dry-run` only lists what *would* be copied and *
 Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | py -3 - --dry-run
 ```
 
-Pass flags after `-`, e.g. `... | python3 - -t ../my-app --tracker github --ref v0.1.0` (`--ref` pins a tag or commit SHA instead of `release`; `--force` overwrites existing files).
+Pass flags after `-`, e.g. `... | python3 - -t ../my-app --tracker github --ref v0.1.0` (`--ref` pins a tag or commit SHA instead of `release`; `--upgrade` updates pack files while preserving `.sdlc/config.yaml`; `--force` overwrites everything including config).
 Prefer copying files by hand? See [GETTING_STARTED.md](GETTING_STARTED.md).
 
 ---
@@ -96,9 +96,9 @@ Edit only `skills/` and `AGENTS.md`. Running `python scripts/sdlc.py sync-skills
 
 ## Guardrails & CI
 
-- **Human gates between phases:** `python scripts/sdlc.py verify --gate <requirements|design|threat-model|backlog|implementation|security-review|all> --feature <slug>` validates `REQ-ID` uniqueness and cross-doc coverage (single files and requirements packs) before approval.
+- **Human gates between phases:** `python scripts/sdlc.py verify --gate <requirements|design|threat-model|backlog|implementation|security-review|all> --feature <slug> [--strict]` validates `REQ-ID` uniqueness and cross-doc coverage (single files and requirements packs) before approval.
 - **Dry-run before side effects:** Preview ticket creation with `python scripts/sdlc.py backlog push --file ... --dry-run` before applying.
-- **Security built in & configurable:** `.github/workflows/security.yml` enforces `gitleaks` secret scanning, `SDLC_STRICT=1` dependency audits (`dotnet`, `npm`, `osv-scanner`), CodeQL (auto-detected languages), and blocking `trivy` Critical/High IaC checks, while running `semgrep`/`zizmor` and uploading SARIF 2.1.0 artifacts. Scanners are configurable (`auto` / `enabled` / `disabled`) in `.sdlc/config.yaml` under `security:`.
+- **Security built in & configurable:** `.github/workflows/security.yml` enforces `gitleaks` secret scanning, `SDLC_STRICT=1` dependency audits (`dotnet`, `npm`, `osv-scanner`), CodeQL (auto-detected languages), and blocking `trivy` Critical/High IaC checks, while running pinned `semgrep`/`zizmor` SAST checks (`--only sast`) and uploading SARIF 2.1.0 artifacts. Scanners are configurable (`auto` / `enabled` / `disabled`) in `.sdlc/config.yaml` under `security:`.
 - **Drift & state checks:** `.github/workflows/sync-check.yml` verifies skill generation, `state.json` schema validity, unit tests, and requirements packs.
 - **No secrets in docs or memory:** Reports cite `file:line` only.
 

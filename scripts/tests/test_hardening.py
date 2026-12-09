@@ -73,6 +73,23 @@ class TestInstallGitignoreAndRef(unittest.TestCase):
             self.assertEqual(rc2, 0)
             self.assertIn("Nothing copied", buf.getvalue())
 
+    def test_upgrade_preserves_config_unless_reset_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "app"
+            self.assertEqual(install.run(target=str(target), tracker="github", dry_run=False, remote=False), 0)
+            cfg = target / ".sdlc" / "config.yaml"
+            cfg.write_text("tracker: github\ngithub:\n  repo: acme/my-service\n", encoding="utf-8")
+
+            rc = install.run(target=str(target), tracker="local", dry_run=False, remote=False, upgrade=True)
+            self.assertEqual(rc, 0)
+            self.assertIn("acme/my-service", cfg.read_text(encoding="utf-8"))
+
+            rc_reset = install.run(
+                target=str(target), tracker="local", dry_run=False, remote=False, upgrade=True, reset_config=True
+            )
+            self.assertEqual(rc_reset, 0)
+            self.assertIn("tracker: local", cfg.read_text(encoding="utf-8"))
+
 
 class TestPackAndSecurityGates(unittest.TestCase):
     def setUp(self):
@@ -88,14 +105,26 @@ class TestPackAndSecurityGates(unittest.TestCase):
         self._orig_root = sdlc.ROOT
         self._orig_sdlc_dir = sdlc.SDLC_DIR
         self._orig_config = sdlc.CONFIG_FILE
+        self._orig_state = sdlc.STATE_FILE
+        self._orig_handoff = sdlc.HANDOFF_FILE
+        self._orig_memory = sdlc.MEMORY_DIR
+        self._orig_map = sdlc.CODEBASE_MAP
         sdlc.ROOT = self.tmp
         sdlc.SDLC_DIR = self.tmp / ".sdlc"
         sdlc.CONFIG_FILE = self.tmp / ".sdlc" / "config.yaml"
+        sdlc.STATE_FILE = self.tmp / ".sdlc" / "state.json"
+        sdlc.HANDOFF_FILE = self.tmp / ".sdlc" / "HANDOFF.md"
+        sdlc.MEMORY_DIR = self.tmp / ".sdlc" / "memory"
+        sdlc.CODEBASE_MAP = self.tmp / ".sdlc" / "memory" / "codebase-map.md"
 
     def tearDown(self):
         sdlc.ROOT = self._orig_root
         sdlc.SDLC_DIR = self._orig_sdlc_dir
         sdlc.CONFIG_FILE = self._orig_config
+        sdlc.STATE_FILE = self._orig_state
+        sdlc.HANDOFF_FILE = self._orig_handoff
+        sdlc.MEMORY_DIR = self._orig_memory
+        sdlc.CODEBASE_MAP = self._orig_map
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_pack_mode_verify_design_and_backlog_coverage(self):
@@ -188,6 +217,93 @@ class TestPackAndSecurityGates(unittest.TestCase):
                 os.environ.pop("SDLC_ALLOW_EXAMPLE", None)
             else:
                 os.environ["SDLC_ALLOW_EXAMPLE"] = old_val
+
+    def test_find_story_rejects_multi_feature_ambiguity(self):
+        (self.tmp / "docs" / "backlog" / "alpha-backlog.json").write_text(
+            json.dumps({"schema_version": 1, "feature": "alpha", "items": [{"id": "E1-S1", "type": "story", "title": "Alpha"}]}),
+            encoding="utf-8",
+        )
+        (self.tmp / "docs" / "backlog" / "beta-backlog.json").write_text(
+            json.dumps({"schema_version": 1, "feature": "beta", "items": [{"id": "E1-S1", "type": "story", "title": "Beta"}]}),
+            encoding="utf-8",
+        )
+        story, _feat, _path = sdlc.find_story("E1-S1")
+        self.assertIsNone(story)
+        story_b, feat_b, _path_b = sdlc.find_story("E1-S1", feature="beta")
+        self.assertIsNotNone(story_b)
+        self.assertEqual(feat_b, "beta")
+
+    def test_story_start_respects_opt_in_handoff_and_pr_body_unchecked(self):
+        (self.tmp / "docs" / "backlog" / "alpha-backlog.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "feature": "alpha",
+                "items": [{
+                    "id": "E1-S1",
+                    "type": "story",
+                    "title": "Alpha story",
+                    "acceptance_criteria": ["Given A, When B, Then C"],
+                }],
+            }),
+            encoding="utf-8",
+        )
+        self.assertFalse(sdlc.STATE_FILE.exists())
+        self.assertEqual(sdlc.cmd_story_start("E1-S1", feature="alpha"), 0)
+        self.assertFalse(sdlc.STATE_FILE.exists())
+
+        # When state.json exists, story start checkpoints with phase="implementation"
+        sdlc.cmd_init()
+        self.assertEqual(sdlc.cmd_story_start("E1-S1", feature="alpha"), 0)
+        state = json.loads(sdlc.STATE_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(state["features"]["alpha"]["phase"], "implementation")
+
+        # pr-body emits unchecked boxes
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = sdlc.cmd_story_pr_body("E1-S1", feature="alpha")
+        self.assertEqual(rc, 0)
+        self.assertIn("- [ ] Given A, When B, Then C", buf.getvalue())
+        self.assertNotIn("- [x]", buf.getvalue())
+
+    def test_verify_strict_fails_on_warnings_and_validate_warns_missing_artifact(self):
+        (self.tmp / "docs" / "requirements" / "alpha.md").write_text("No IDs yet.\n", encoding="utf-8")
+        self.assertEqual(sdlc.verify_gate(gate="requirements", feature="alpha", strict=False), 0)
+        self.assertEqual(sdlc.verify_gate(gate="requirements", feature="alpha", strict=True), 1)
+
+        sdlc.STATE_FILE.write_text(
+            json.dumps({
+                "schema_version": 1,
+                "features": {
+                    "alpha": {
+                        "phase": "design",
+                        "gates": {"design": "in-review"},
+                        "artifacts": ["docs/design/missing.md"],
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = sdlc.cmd_validate()
+        self.assertEqual(rc, 0)
+        self.assertIn("missing artifact", buf.getvalue())
+
+    def test_github_adapter_infers_repo_from_git_origin(self):
+        sys.path.insert(0, str(ROOT / "skills" / "sdlc-backlog-breakdown" / "scripts"))
+        import backlog as backlog_mod  # noqa: E402
+
+        subprocess.run(
+            ["git", "-C", str(self.tmp), "remote", "add", "origin", "https://github.com/acme/demo-app.git"],
+            check=True,
+        )
+        adapter = backlog_mod.GitHubAdapter(
+            self.tmp,
+            {"github": {"repo": "your-org/your-repo"}},
+            dry=True,
+        )
+        self.assertEqual(adapter.repo, "acme/demo-app")
+        self.assertEqual(adapter.owner, "acme")
 
 
 class TestSkillSyncAndSubcommands(unittest.TestCase):

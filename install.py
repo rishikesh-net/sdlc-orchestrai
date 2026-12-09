@@ -144,12 +144,13 @@ def _copy_item(src: Path, dst: Path, is_dir: bool, force: bool, dry_run: bool) -
     return True
 
 
-def _write_config(target: Path, tracker: str, force: bool, dry_run: bool) -> bool:
+def _write_config(target: Path, tracker: str, force: bool, dry_run: bool, preserve_existing: bool = False) -> bool:
     """Write .sdlc/config.yaml. Returns True if written / would write, False if skipped."""
     cfg = target / ".sdlc" / "config.yaml"
     content = CONFIG_YAML_LOCAL if tracker == "local" else CONFIG_YAML_GITHUB
-    if cfg.exists() and not force:
-        print("  skipped  .sdlc/config.yaml  (already exists; use --force to overwrite)")
+    if cfg.exists() and (preserve_existing or not force):
+        reason = "preserved during upgrade; use --reset-config to overwrite" if preserve_existing else "already exists; use --force to overwrite"
+        print(f"  skipped  .sdlc/config.yaml  ({reason})")
         return False
     if dry_run:
         _print(f"  write    .sdlc/config.yaml  (tracker: {tracker})", dry_run=True)
@@ -214,7 +215,36 @@ def _post_install_checklist(target: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _install_local(source: Path, target: Path, tracker: str, force: bool, dry_run: bool) -> int:
+def _sync_existing_clients(target: Path) -> None:
+    """Re-sync client skill folders that already exist in *target* after an upgrade."""
+    import subprocess
+
+    client_dirs = {
+        "claude": target / ".claude" / "skills",
+        "copilot": target / ".github" / "skills",
+        "opencode": target / ".opencode" / "skills",
+        "antigravity": target / ".agent" / "skills",
+        "cursor": target / ".cursor" / "rules",
+    }
+    present = [name for name, path in client_dirs.items() if path.exists()]
+    sdlc_py = target / "scripts" / "sdlc.py"
+    if not present or not sdlc_py.is_file():
+        return
+    cmd = [sys.executable, str(sdlc_py), "sync-skills"]
+    for client in present:
+        cmd.extend(["--client", client])
+    subprocess.run(cmd, cwd=str(target), check=False)
+
+
+def _install_local(
+    source: Path,
+    target: Path,
+    tracker: str,
+    force: bool,
+    dry_run: bool,
+    upgrade: bool = False,
+    reset_config: bool = False,
+) -> int:
     print(f"\nInstalling from local source: {source}")
     print(f"Target directory:             {target}")
     if dry_run:
@@ -223,6 +253,7 @@ def _install_local(source: Path, target: Path, tracker: str, force: bool, dry_ru
     if not dry_run:
         target.mkdir(parents=True, exist_ok=True)
 
+    item_force = force or upgrade
     copied = 0
     skipped = 0
     missing = 0
@@ -233,12 +264,18 @@ def _install_local(source: Path, target: Path, tracker: str, force: bool, dry_ru
             print(f"  missing  {src_rel}  (skipped)")
             missing += 1
             continue
-        if _copy_item(src, dst, is_dir, force, dry_run):
+        if _copy_item(src, dst, is_dir, item_force, dry_run):
             copied += 1
         else:
             skipped += 1
 
-    if _write_config(target, tracker, force, dry_run):
+    if _write_config(
+        target,
+        tracker,
+        force=force or reset_config,
+        dry_run=dry_run,
+        preserve_existing=upgrade and not reset_config,
+    ):
         copied += 1
     else:
         skipped += 1
@@ -259,9 +296,11 @@ def _install_local(source: Path, target: Path, tracker: str, force: bool, dry_ru
         print()
         print(
             "Nothing copied - all pack files already exist. "
-            "Use --force to overwrite or -t <dir> to target another folder."
+            "Use --upgrade (preserves config) or --force to overwrite, or -t <dir> to target another folder."
         )
     else:
+        if upgrade:
+            _sync_existing_clients(target)
         _post_install_checklist(target)
     return 0
 
@@ -285,7 +324,15 @@ def _find_source_prefix(tf: tarfile.TarFile) -> str:
     return ""
 
 
-def _install_remote(target: Path, tracker: str, force: bool, dry_run: bool, ref: str = "release") -> int:
+def _install_remote(
+    target: Path,
+    tracker: str,
+    force: bool,
+    dry_run: bool,
+    ref: str = "release",
+    upgrade: bool = False,
+    reset_config: bool = False,
+) -> int:
     print("\nSDLCOrchestrAI bootstrap installer")
     print(f"Installing into: {target} (ref: {ref})\n")
 
@@ -299,7 +346,15 @@ def _install_remote(target: Path, tracker: str, force: bool, dry_run: bool, ref:
             tf.extractall(extract_dir)  # noqa: S202
 
         source = extract_dir / prefix
-        return _install_local(source, target, tracker, force, dry_run=dry_run)
+        return _install_local(
+            source,
+            target,
+            tracker,
+            force,
+            dry_run=dry_run,
+            upgrade=upgrade,
+            reset_config=reset_config,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -327,6 +382,8 @@ def run(
     force: bool = False,
     remote: Optional[bool] = None,
     ref: str = "release",
+    upgrade: bool = False,
+    reset_config: bool = False,
 ) -> int:
     """Install the pack into *target*.
 
@@ -337,9 +394,25 @@ def run(
     if remote is None:
         remote = _is_remote_execution()
     if remote:
-        return _install_remote(target_path, tracker, force, dry_run, ref=ref)
+        return _install_remote(
+            target_path,
+            tracker,
+            force,
+            dry_run,
+            ref=ref,
+            upgrade=upgrade,
+            reset_config=reset_config,
+        )
     source = Path(__file__).resolve().parent
-    return _install_local(source=source, target=target_path, tracker=tracker, force=force, dry_run=dry_run)
+    return _install_local(
+        source=source,
+        target=target_path,
+        tracker=tracker,
+        force=force,
+        dry_run=dry_run,
+        upgrade=upgrade,
+        reset_config=reset_config,
+    )
 
 
 def main() -> int:
@@ -374,6 +447,16 @@ def main() -> int:
         action="store_true",
         help="Overwrite existing files (default: skip existing)",
     )
+    parser.add_argument(
+        "--upgrade",
+        action="store_true",
+        help="Overwrite pack files while preserving .sdlc/config.yaml and re-syncing existing clients",
+    )
+    parser.add_argument(
+        "--reset-config",
+        action="store_true",
+        help="Also overwrite .sdlc/config.yaml during --upgrade",
+    )
     args = parser.parse_args()
 
     return run(
@@ -382,6 +465,8 @@ def main() -> int:
         dry_run=args.dry_run,
         force=args.force,
         ref=args.ref,
+        upgrade=args.upgrade,
+        reset_config=args.reset_config,
     )
 
 

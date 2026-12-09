@@ -822,6 +822,7 @@ def find_story(story_id: str, feature: Optional[str] = None) -> Tuple[Optional[D
         if example_bf.is_file() and example_bf not in candidates:
             candidates.append(example_bf)
 
+    matches: List[Tuple[Dict[str, Any], str, Path]] = []
     for cf in candidates:
         try:
             with open(cf, "r", encoding="utf-8") as f:
@@ -829,11 +830,20 @@ def find_story(story_id: str, feature: Optional[str] = None) -> Tuple[Optional[D
             feat_name = data.get("feature", cf.stem.replace("-backlog", ""))
             for item in data.get("items", []):
                 if item.get("id", "").lower() == story_id.lower():
-                    return item, feat_name, cf
+                    matches.append((item, feat_name, cf))
         except Exception:
             continue
 
-    return None, None, None
+    if not matches:
+        return None, None, None
+    matched_features = sorted({m[1] for m in matches})
+    if not feature and len(matched_features) > 1:
+        print(
+            f"ERROR: Story '{story_id}' exists in multiple features ({', '.join(matched_features)}); pass --feature <slug>.",
+            file=sys.stderr,
+        )
+        return None, None, None
+    return matches[0]
 
 
 def cmd_story_show(story_id: str, feature: Optional[str] = None, json_output: bool = False) -> int:
@@ -882,8 +892,8 @@ def cmd_story_show(story_id: str, feature: Optional[str] = None, json_output: bo
     return 0
 
 
-def cmd_story_start(story_id: str, feature: Optional[str] = None) -> int:
-    """Start implementation of a story: create feature branch and record checkpoint."""
+def cmd_story_start(story_id: str, feature: Optional[str] = None, checkpoint: bool = False) -> int:
+    """Start implementation of a story: create feature branch and optionally record checkpoint."""
     story, feat_name, path = find_story(story_id, feature)
     if not story:
         print(f"ERROR: Story '{story_id}' not found in backlog files.", file=sys.stderr)
@@ -917,14 +927,15 @@ def cmd_story_start(story_id: str, feature: Optional[str] = None) -> int:
     else:
         print(f"Created and checked out: {branch_name}")
 
-    # Record checkpoint in state.json
-    cmd_checkpoint(
-        feature=feat_name or "feature",
-        phase="build",
-        branch=branch_name,
-        note=f"Started story {story.get('id')}: {title}",
-        next_action=f"Scaffold tests for {story.get('id')} acceptance criteria, then implement code."
-    )
+    # Record checkpoint only if shared memory is already initialized (opt-in) or explicitly requested
+    if STATE_FILE.is_file() or checkpoint:
+        cmd_checkpoint(
+            feature=feat_name or "feature",
+            phase="implementation",
+            branch=branch_name,
+            note=f"Started story {story.get('id')}: {title}",
+            next_action=f"Scaffold tests for {story.get('id')} acceptance criteria, then implement code."
+        )
     return 0
 
 
@@ -940,7 +951,7 @@ def cmd_story_pr_body(story_id: str, feature: Optional[str] = None, output_file:
     closes_str = f"Closes {issue_num}" if issue_num else f"Refs Story `{story.get('id')}`"
 
     acs = story.get("acceptance_criteria", [])
-    ac_checklist = "\n".join(f"- [x] {ac}" for ac in acs) if acs else "- [ ] Acceptance criteria satisfied"
+    ac_checklist = "\n".join(f"- [ ] {ac}" for ac in acs) if acs else "- [ ] Acceptance criteria satisfied"
 
     reqs = story.get("req_refs", [])
     dref = story.get("design_ref", "docs/design/")
@@ -974,7 +985,12 @@ def cmd_story_pr_body(story_id: str, feature: Optional[str] = None, output_file:
     return 0
 
 
-def verify_gate(gate: Optional[str] = None, feature: Optional[str] = None, json_output: bool = False) -> int:
+def verify_gate(
+    gate: Optional[str] = None,
+    feature: Optional[str] = None,
+    json_output: bool = False,
+    strict: bool = False,
+) -> int:
     """Run gate verification checks."""
     all_findings = []
 
@@ -1003,8 +1019,9 @@ def verify_gate(gate: Optional[str] = None, feature: Optional[str] = None, json_
             "message": f"No matching artifacts found for gate '{gate or 'all'}'" + (f" (feature '{feature}')" if feature else ""),
         })
 
+    fail_levels = ("fail", "warn") if strict else ("fail",)
     if json_output:
-        has_fail = any(f["level"] == "fail" for f in all_findings)
+        has_fail = any(f["level"] in fail_levels for f in all_findings)
         print(json.dumps({"findings": all_findings, "status": "FAIL" if has_fail else "PASS"}, indent=2))
         return 1 if has_fail else 0
 
@@ -1018,7 +1035,7 @@ def verify_gate(gate: Optional[str] = None, feature: Optional[str] = None, json_
     for f in all_findings:
         sym = symbols.get(f["level"], "[?]")
         print(f" {sym} {f['file']:<35} : {f['message']}")
-        if f["level"] == "fail":
+        if f["level"] in fail_levels:
             has_fail = True
 
     if not all_findings:
@@ -1081,7 +1098,15 @@ def cmd_resume(client: Optional[str] = None) -> int:
     return 0
 
 
-def cmd_install(target: str, tracker: str = "local", dry_run: bool = False, force: bool = False, ref: str = "release") -> int:
+def cmd_install(
+    target: str,
+    tracker: str = "local",
+    dry_run: bool = False,
+    force: bool = False,
+    ref: str = "release",
+    upgrade: bool = False,
+    reset_config: bool = False,
+) -> int:
     """Delegate to the standalone install.py bootstrap installer (single source of truth)."""
     import importlib.util
 
@@ -1093,7 +1118,16 @@ def cmd_install(target: str, tracker: str = "local", dry_run: bool = False, forc
     spec = importlib.util.spec_from_file_location("sdlc_installer", installer_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.run(target=target, tracker=tracker, dry_run=dry_run, force=force, remote=False, ref=ref)
+    return module.run(
+        target=target,
+        tracker=tracker,
+        dry_run=dry_run,
+        force=force,
+        remote=False,
+        ref=ref,
+        upgrade=upgrade,
+        reset_config=reset_config,
+    )
 
 
 def cmd_init() -> int:
@@ -1437,6 +1471,11 @@ def cmd_validate() -> int:
                 if gv not in GATE_STATUSES:
                     print(f"state.json: INVALID (gate '{gk}' in '{fname}' has invalid status '{gv}')", file=sys.stderr)
                     return 1
+        artifacts = fmeta.get("artifacts", [])
+        if isinstance(artifacts, list):
+            for art in artifacts:
+                if art and not (ROOT / art).exists():
+                    print(f"WARN  state.json: feature '{fname}' references missing artifact '{art}'")
 
     print("state.json: OK")
     return 0
@@ -1574,6 +1613,7 @@ def main():
     )
     p_verify.add_argument("--feature", help="Target feature name")
     p_verify.add_argument("--json", action="store_true", help="Output findings in JSON format")
+    p_verify.add_argument("--strict", action="store_true", help="Treat warnings as failures")
 
     # scan
     p_scan = subparsers.add_parser("scan", help="Run security scanners and write SARIF + findings JSON")
@@ -1623,6 +1663,7 @@ def main():
     p_s_start = story_subs.add_parser("start", help="Checkout branch and begin implementation")
     p_s_start.add_argument("story_id", help="Story ID (e.g. E1-S1)")
     p_s_start.add_argument("--feature", help="Feature name (optional)")
+    p_s_start.add_argument("--checkpoint", action="store_true", help="Initialize/update .sdlc/state.json even if handoff was not initialized")
 
     # story pr-body
     p_s_pr = story_subs.add_parser("pr-body", help="Generate markdown PR description for story")
@@ -1665,6 +1706,8 @@ def main():
     p_install.add_argument("--ref", default="release", help="Git ref/tag/SHA for remote installs (default: release)")
     p_install.add_argument("--dry-run", "-n", action="store_true", help="Preview only; writes nothing (re-run without --dry-run to install)")
     p_install.add_argument("--force", "-f", action="store_true", help="Overwrite existing files")
+    p_install.add_argument("--upgrade", action="store_true", help="Overwrite pack files while preserving .sdlc/config.yaml")
+    p_install.add_argument("--reset-config", action="store_true", help="Also overwrite .sdlc/config.yaml during --upgrade")
 
     # init
     subparsers.add_parser("init", help="Initialize .sdlc/ state and memory directories")
@@ -1688,7 +1731,7 @@ def main():
     if args.subcommand in ["check-env", "check", "doctor", "preflight", "soundcheck"]:
         sys.exit(check_env(json_output=args.json, strict=args.strict))
     elif args.subcommand == "verify":
-        sys.exit(verify_gate(gate=args.gate, feature=args.feature, json_output=args.json))
+        sys.exit(verify_gate(gate=args.gate, feature=args.feature, json_output=args.json, strict=args.strict))
     elif args.subcommand == "scan":
         sys.exit(cmd_scan(feature=args.feature, strict=args.strict, only=args.only))
     elif args.subcommand == "backlog":
@@ -1713,7 +1756,7 @@ def main():
         if args.story_action == "show":
             sys.exit(cmd_story_show(story_id=args.story_id, feature=args.feature, json_output=args.json))
         elif args.story_action == "start":
-            sys.exit(cmd_story_start(story_id=args.story_id, feature=args.feature))
+            sys.exit(cmd_story_start(story_id=args.story_id, feature=args.feature, checkpoint=args.checkpoint))
         elif args.story_action == "pr-body":
             sys.exit(cmd_story_pr_body(story_id=args.story_id, feature=args.feature, output_file=args.output))
         else:
@@ -1738,7 +1781,15 @@ def main():
     elif args.subcommand == "sync-skills":
         sys.exit(cmd_sync_skills(check=args.check, clients=args.client))
     elif args.subcommand == "install":
-        sys.exit(cmd_install(target=args.target, tracker=args.tracker, dry_run=args.dry_run, force=args.force, ref=args.ref))
+        sys.exit(cmd_install(
+            target=args.target,
+            tracker=args.tracker,
+            dry_run=args.dry_run,
+            force=args.force,
+            ref=args.ref,
+            upgrade=args.upgrade,
+            reset_config=args.reset_config,
+        ))
     elif args.subcommand == "init":
         sys.exit(cmd_init())
     elif args.subcommand == "render":
