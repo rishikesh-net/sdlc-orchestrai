@@ -380,7 +380,7 @@ def check_env(json_output: bool = False, strict: bool = False) -> int:
     print("         SDLCOrchestrAI Environment Diagnostic          ")
     print("========================================================\n")
 
-    symbols = {"ok": "[✓]", "warn": "[!]", "fail": "[✗]"}
+    symbols = {"ok": "[OK]", "warn": "[!]", "fail": "[FAIL]"}
     has_fail = False
     has_warn = False
 
@@ -1030,7 +1030,7 @@ def verify_gate(
     print(f"         Target Gate: {gate or 'all'} | Feature: {feature or 'all'}")
     print("========================================================\n")
 
-    symbols = {"ok": "[✓]", "warn": "[!]", "fail": "[✗]"}
+    symbols = {"ok": "[OK]", "warn": "[!]", "fail": "[FAIL]"}
     has_fail = False
     for f in all_findings:
         sym = symbols.get(f["level"], "[?]")
