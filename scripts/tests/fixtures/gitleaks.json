@@ -4,8 +4,8 @@
     "Description": "AWS Access Token",
     "File": "D:/repo/config/appsettings.json",
     "StartLine": 7,
-    "Secret": "AKIAIOSFODNN7CANARYSECRET",
-    "Match": "AKIAIOSFODNN7CANARYSECRET"
+    "Secret": "super-secret-key",
+    "Match": "super-secret-key"
   },
   {
     "RuleID": "generic-api-key",
