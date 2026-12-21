@@ -4,6 +4,8 @@
 
 SDLCOrchestrAI gives AI coding agents a repeatable, gate-driven workflow tuned for **.NET API + React + PostgreSQL** projects using **GitHub Issues** or **local Markdown tickets**. It runs from a single source of truth (`skills/` + `AGENTS.md`) across **Claude Code, GitHub Copilot, Cursor, OpenCode, and Google Antigravity**.
 
+**What this repository is:** a Python-based CLI, workflow guidance, templates, and CI examples for teams using AI coding agents. It is not a .NET/React application scaffold. The stack defaults guide generated design and implementation work; they do not add those frameworks to your repository. CI and CLI checks provide deterministic validation for defined artifact formats and configured scans, while people remain responsible for reviewing requirements, design decisions, code behavior, and security findings. A passing gate check confirms only the checks implemented for that gate.
+
 > **New here?** Follow the 5-minute walkthrough in [GETTING_STARTED.md](GETTING_STARTED.md).
 
 ---
@@ -55,9 +57,10 @@ Traceability runs end to end: `REQ-012` -> design section -> `E1-S3` -> ticket `
 
 ## 2-Minute Quick Start
 
-1. **Copy the pack into your repository** (`LICENSE`, `VERSION`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `install.py`, `.sdlc/config.yaml`, `.sdlc/schema/`, `.github/workflows/security.yml`, and `.github/workflows/sync-check.yml`, plus `.gitignore` rules for generated client folders).
-2. **Check your environment and sync skills to your client:**
+1. **Copy the pack into your repository** (`LICENSE`, `VERSION`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `skills/`, `scripts/sdlc*`, `install.py`, `.sdlc/config.yaml`, `.sdlc/schema/`, `.github/workflows/security.yml`, and `.github/workflows/sync-check.yml`, plus `.gitignore` rules for generated client folders). Fresh installs use local Markdown tickets by default, so no GitHub authentication is needed to try the workflow.
+2. **Initialize, check your environment, and sync skills to your client:**
    ```bash
+   python scripts/sdlc.py init
    python scripts/sdlc.py check-env
    python scripts/sdlc.py sync-skills          # or --client claude|copilot|cursor|opencode|antigravity
    ```
@@ -96,7 +99,8 @@ Edit only `skills/` and `AGENTS.md`. Running `python scripts/sdlc.py sync-skills
 
 ## Guardrails & CI
 
-- **Human gates between phases:** `python scripts/sdlc.py verify --gate <requirements|design|threat-model|backlog|implementation|security-review|all> --feature <slug> [--strict]` validates `REQ-ID` uniqueness and cross-doc coverage (single files and requirements packs) before approval.
+- **Human gates between phases:** `python scripts/sdlc.py verify --gate <requirements|design|threat-model|backlog|implementation|security-review|all> --feature <slug> [--strict]` checks defined artifact rules such as `REQ-ID` uniqueness and coverage. It does not approve artifacts or replace review of correctness, completeness, product fit, code behavior, or security risk; a human reviews and approves each phase.
+- **What each gate checks:** `requirements` checks for requirement artifacts and duplicate IDs; it does not assess whether requirements are useful, complete, feasible, or testable. `design` checks for design artifacts and requirement ID references; it does not validate architecture quality or operational feasibility. `threat-model` checks for a threat-model artifact and basic threat/control markers; it does not prove the threat analysis is complete or mitigations work. `backlog` checks JSON structure, item IDs, story acceptance-criteria presence, and requirement-reference coverage; it does not judge story sizing or whether criteria are clear and sufficient. `implementation` reports branch, working-tree, and test-file signals; it does not run or assess the project’s full test suite. `security-review` checks that a review report with a verdict or normalized scan findings exists and parses; it does not independently review the diff or establish that the code is secure. Run project builds, tests, and scans as appropriate, and have a human review the artifact and evidence at every gate.
 - **Dry-run before side effects:** Preview ticket creation with `python scripts/sdlc.py backlog push --file ... --dry-run` before applying.
 - **Security built in & configurable:** `.github/workflows/security.yml` enforces `gitleaks` secret scanning, `SDLC_STRICT=1` dependency audits (`dotnet`, `npm`, `osv-scanner`), CodeQL (auto-detected languages), and blocking `trivy` Critical/High IaC checks, while running pinned `semgrep`/`zizmor` SAST checks (`--only sast`) and uploading SARIF 2.1.0 artifacts. Scanners are configurable (`auto` / `enabled` / `disabled`) in `.sdlc/config.yaml` under `security:`.
 - **Drift & state checks:** `.github/workflows/sync-check.yml` verifies skill generation, `state.json` schema validity, unit tests, and requirements packs.

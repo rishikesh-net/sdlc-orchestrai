@@ -1,6 +1,6 @@
 # Getting Started with SDLCOrchestrAI
 
-Go from a fresh repository to your first feature flowing through requirements, system design, threat modeling, backlog tickets, and a tested PR in **about 10 minutes**.
+Add SDLCOrchestrAI’s CLI and AI-agent workflow to an existing repository, then try the requirements, design, threat-model, and backlog steps. The pack is a Python-based workflow toolkit, not an application scaffold: its .NET/React/PostgreSQL defaults guide agent output but do not create those frameworks. CI templates and `verify` enforce specific automated checks; a passing check does not approve an artifact or prove the feature is correct. Review each phase yourself before proceeding.
 
 ---
 
@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/relea
 Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | py -3 - --tracker local
 ```
 
-This copies the pack, writes `.sdlc/config.yaml`, and updates `.gitignore` — skip steps 1–2 below and continue at step 3.
+This copies the pack, writes `.sdlc/config.yaml` with `tracker: local` by default, and updates `.gitignore`. Local Markdown tickets need no account or external CLI, so this is the easiest first run. To use GitHub Issues, pass `--tracker github`; then set `github.repo` in `.sdlc/config.yaml` or let the CLI detect the GitHub remote, and authenticate with `gh auth login`.
 Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target another folder, `--ref <tag|sha>` to pin a release version, `--upgrade` to update pack files while keeping `.sdlc/config.yaml`, and `--force` to overwrite everything. If a run reports "Nothing copied", the pack is already present in your target folder.
 
 **Option B — copy the pack files manually.**
@@ -66,8 +66,9 @@ Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target an
          zizmor: auto        # GitHub Actions workflows
      ```
 
-3. **Run the environment check and sync skills to your client:**
+3. **Initialize state, check the environment, and sync skills to your client:**
    ```bash
+   python scripts/sdlc.py init
    python scripts/sdlc.py check-env
    python scripts/sdlc.py sync-skills          # or --client claude|copilot|cursor|opencode|antigravity
    ```
@@ -82,6 +83,79 @@ Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target an
 ## 3. Your First Feature End-to-End
 
 Try a small, real feature first. **Review each artifact before moving to the next step**—the human approval gates are where rework is prevented.
+
+### Minimal example: email notification preferences
+
+This short example shows how artifacts connect. In practice, ask your agent to draft each artifact, review it, and run the matching gate before moving on. The examples below are abbreviated; they show the important IDs and links rather than complete production specifications.
+
+**1. Requirement — `docs/requirements/notification-preferences.md`:**
+
+```markdown
+# Email notification preferences
+
+## Requirements
+- REQ-001: A signed-in customer can enable or disable each supported email notification type.
+- REQ-002: The system applies saved preferences when sending non-essential email notifications.
+
+## Open Questions
+- Which notification types are supported at launch?
+```
+
+```bash
+python scripts/sdlc.py verify --gate requirements --feature notification-preferences
+```
+
+Resolve the open question with the product owner and review the requirement before approving this phase.
+
+**2. Design and threat model:** create `docs/design/notification-preferences.md` and reference both IDs (for example, “REQ-001: preferences are stored per customer and notification type”). Include the API and data model, then create `docs/security/notification-preferences-threats.md` with relevant threats and controls. Review both artifacts, then run:
+
+```bash
+python scripts/sdlc.py verify --gate design --feature notification-preferences
+python scripts/sdlc.py verify --gate threat-model --feature notification-preferences
+```
+
+These checks confirm artifact presence and ID references; a person still reviews the proposed design and whether the threat analysis is adequate.
+
+**3. Backlog:** create `docs/backlog/notification-preferences-backlog.json` with an epic and a story that references the requirement IDs. A minimal story entry looks like this:
+
+```json
+{
+  "schema_version": 1,
+  "feature": "notification-preferences",
+  "source_docs": ["docs/requirements/notification-preferences.md", "docs/design/notification-preferences.md"],
+  "items": [
+    {"id": "E1", "type": "epic", "title": "Email notification preferences"},
+    {
+      "id": "E1-S1", "type": "story", "parent": "E1",
+      "title": "Save notification preferences",
+      "user_story": "As a customer, I can save my email notification choices.",
+      "acceptance_criteria": ["Given I am signed in, when I save a notification choice, then it is stored for my account."],
+      "req_refs": ["REQ-001", "REQ-002"],
+      "design_ref": "docs/design/notification-preferences.md"
+    }
+  ]
+}
+```
+
+```bash
+python scripts/sdlc.py verify --gate backlog --feature notification-preferences
+python scripts/sdlc.py backlog push --file docs/backlog/notification-preferences-backlog.json --dry-run
+```
+
+Review the preview. With the default local tracker, applying the push writes Markdown tickets under `docs/backlog/tickets/`; with GitHub configured, it creates or updates issues. Apply only after reviewing the dry run:
+
+```bash
+python scripts/sdlc.py backlog push --file docs/backlog/notification-preferences-backlog.json
+```
+
+**4. Implement and review:** after approving the backlog, start the story and ask the agent to implement it against the acceptance criteria and design:
+
+```bash
+python scripts/sdlc.py story start E1-S1 --feature notification-preferences
+python scripts/sdlc.py verify --gate implementation
+```
+
+Have the agent add and run relevant tests, inspect the diff, and prepare a PR. Then complete the Mode B security review and run `python scripts/sdlc.py verify --gate security-review --feature notification-preferences` before merge. Passing CLI checks does not replace those reviews.
 
 ### Step 1: Requirements
 - **Prompt:**
@@ -159,6 +233,10 @@ Try a small, real feature first. **Review each artifact before moving to the nex
 | Start implementing a story | `python scripts/sdlc.py story start E1-S1 --feature <slug>` |
 | Generate PR description | `python scripts/sdlc.py story pr-body E1-S1 --feature <slug> --output .sdlc/pr-body.md` |
 | Run local security scans | `python scripts/sdlc.py scan --feature <slug>` |
+
+## What the verification gates establish
+
+The gate commands are deterministic pre-flight checks, not approvals or quality certifications. Requirements checks artifact presence and ID uniqueness; design checks requirement references; threat-model checks for a model and basic threat/control markers; backlog checks JSON and reference coverage; implementation checks branch, working-tree, and test-file signals; security-review checks for a review verdict or parseable scan findings. None of these checks decides whether the content is correct, complete, safe, or suitable for release. Review each artifact and run the relevant project tests and security tools before approving the phase.
 
 ---
 

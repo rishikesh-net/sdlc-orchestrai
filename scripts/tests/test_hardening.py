@@ -320,6 +320,14 @@ class TestSkillSyncAndSubcommands(unittest.TestCase):
                 self.assertFalse((root / ".opencode" / "skills").exists())
                 self.assertFalse((root / ".cursor" / "rules").exists())
                 self.assertEqual(sdlc.cmd_sync_skills(check=True, clients=["claude"]), 0)
+                skill_dirs = sorted(p for p in (root / "skills").iterdir() if p.is_dir())
+                stale_skill = skill_dirs[0] / "SKILL.md"
+                generated_skill = root / ".claude" / "skills" / skill_dirs[0].name / "SKILL.md"
+                generated_skill.write_text(generated_skill.read_text(encoding="utf-8") + "\nlocal edit\n", encoding="utf-8")
+                self.assertEqual(sdlc.cmd_sync_skills(check=True, clients=["claude"]), 1)
+                generated_skill.write_text(stale_skill.read_text(encoding="utf-8"), encoding="utf-8")
+                (root / ".claude" / "skills" / skill_dirs[-1].name).rename(root / ".claude" / "skills" / "missing-skill")
+                self.assertEqual(sdlc.cmd_sync_skills(check=True, clients=["claude"]), 1)
             finally:
                 sdlc.ROOT = orig_root
 
