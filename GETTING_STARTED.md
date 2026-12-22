@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/relea
 Invoke-RestMethod https://raw.githubusercontent.com/rishikesh-net/sdlc-orchestrai/release/install.py | py -3 - --tracker local
 ```
 
-This copies the pack, writes `.sdlc/config.yaml` with `tracker: local` by default, and updates `.gitignore`. Local Markdown tickets need no account or external CLI, so this is the easiest first run. To use GitHub Issues, pass `--tracker github`; then set `github.repo` in `.sdlc/config.yaml` or let the CLI detect the GitHub remote, and authenticate with `gh auth login`.
+This copies the pack, writes `.sdlc/config.yaml` with `tracker: local` by default, and updates `.gitignore`. Local Markdown tickets need no account or external CLI, so this is the easiest first run. To use GitHub Issues, pass `--tracker github`, then authenticate with `gh auth login`. Set `github.repo` to `owner/repo` in `.sdlc/config.yaml` or set `SDLC_REPO`; if both are empty (or still the placeholder) the CLI tries to infer the repo from the `origin` GitHub remote. In a repo with no `origin`, or with a non-GitHub remote URL, configure `github.repo` or `SDLC_REPO` explicitly. A dry run also needs a resolvable repository name.
 Use `--dry-run` to preview only (it **copies nothing**), `-t <dir>` to target another folder, `--ref <tag|sha>` to pin a release version, `--upgrade` to update pack files while keeping `.sdlc/config.yaml`, and `--force` to overwrite everything. If a run reports "Nothing copied", the pack is already present in your target folder.
 
 **Option B — copy the pack files manually.**
